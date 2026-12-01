@@ -145,6 +145,17 @@ export HBI_HOST="your-everest-instance.com"
 HBI_HOST=preview.hengshi.com hbi auth login --device-login
 ```
 
+多租户实例：租户用户登录必须带 `--tenant`，否则浏览器会停在平台登录页，租户账号登不进去。
+
+```bash
+HBI_HOST=preview.hengshi.com hbi auth login --device-login --tenant "<租户 code>"
+```
+
+租户由**完成授权的那个人**决定，`--tenant` 只是把浏览器送到租户登录页并预填租户码；如果浏览器里登录的账号不属于该租户，服务端会拒绝授权。因此帮用户登录前先确认：
+
+- 平台账号 → 不加 `--tenant`
+- 租户账号 → 带上该租户的 code（`HBI_TENANT` 同样生效）
+
 自动化 / 已持有 renewable credential：
 
 ```bash
