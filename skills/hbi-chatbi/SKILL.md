@@ -82,12 +82,22 @@ agent 自己写业务结论，compose 只生成图表 payload 与 answerability 
 **判定口径：`--expr-label` 标注的是 `--expr` 的 uid，或位置参数 HQL 的输出轴 `value`**
 （`hbi data-model query --app <app_id> --dataset <dataset_id> "SUM({a} * {b})" --expr-label value="<显示名>"`
 这类写法要传 `--expr-label value=...`）。
-只有两种表达式可以省略：一路收窄到单个字段、且路径上每个函数都只有一个参数
+只有两种表达式可以省略：一路收窄到单个 **root 数据集字段**（无前缀或 `{{rootDatasetId}}` 前缀）、且路径上每个函数都只有一个参数
 （`sum({field})`、`count({field})`、`avg({price})`、`countd({user_id})`、`min/max({x})` 等单参聚合），
 或者直接引用 root `metrics` 指标。任何算术（`SUM({a} * {b})`）、字段间比值（`SUM({a}) / SUM({b})`）、
 条件与过滤、比较、以及多参函数包装（例如 `count(if({x} > 6000, 1, NULL))`、`round(sum({x}), 2)`）
-都回填不到字段名，必须带 `--expr-label`。
-漏传的后果是图例、表头、导出全部显示内部 uid（例如 `sales`、`revenue`），用户看到的不是业务名称。
+都回填不到字段的业务别名，必须带 `--expr-label`。
+漏传的后果是图例、表头、导出可能显示内部 uid（例如 `sales`、`revenue`）或原始字段名，用户看到的不是业务名称。
+
+单字段的算术换算也要单独命名：`max({zzc})/100000000`、`sum({amount})/10000` 这类表达式虽然只引用一个字段，
+但顶层是算术而不是单参聚合链，CLI 回填不到业务别名，仍必须带 `--expr-label`（位置参数 HQL 用 `value`）。
+服务端 compose 的兜底只覆盖“只引用一个根字段（无前缀或 `{{rootDatasetId}}` 前缀）、且量纲不变”的表达式：
+值聚合（max/min/sum/avg）或字段值本身，乘除一个常数、加减常数，或只对同一字段的多个聚合做加减
+（例如 `max({x})/100000000`、`max({x})*2`、`max({x})-min({x})`）；数据集字段有业务别名时，轴和表头会用这个别名显示。
+同字段比值（`max({x})/min({x})`）、多字段表达式、窗口/期间函数和关联数据集字段（`{{其他数据集}}.{field}`）都没有兜底。兜底名只是字段本身的业务别名，不等于用户当轮的业务口径
+（例如用户问「最新规模，单位亿元」时，兜底名可能只是「总资产」）。名称要写成用户语言 + 结果单位，
+例如 `--expr-label value="最新规模（亿元）"` 或 `--expr-label <uid>="最新规模（亿元）"`。
+CLI 对未命名且 CLI 无法回填业务别名的派生输出会向 stderr 打印 warning，提示补 `--expr-label`；出现该 warning 时不要忽略。
 
 ### 指定图表类型
 
