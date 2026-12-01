@@ -50,8 +50,6 @@
 - `lark`
 - `yunzhijia`
 - `teams`
-- `ctr`
-- `qince`
 
 ### 结构规则
 

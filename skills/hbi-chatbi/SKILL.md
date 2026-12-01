@@ -103,15 +103,50 @@ agent 自己写业务结论，compose 只生成图表 payload 与 answerability 
 所请求的类型，最终回答要说明限制，且不要把回退后的图表称为用户要求的类型。用户要求上述集合之外的
 类型（桑基图、地图等）时直接说明问数暂不支持，再按默认图表回答。
 
+### 展示格式与单位
+
+用户在问题里指定单位或数字格式（“单位亿元”“按万元”“保留 1 位小数”“加千分位”）时，
+compose 用 `--format UID=<flat formatter JSON>` 给对应输出列设置展示格式，可重复传入。
+value 是扁平 formatter 对象（和图表轴 `options.axes[].formatter` 同构），不是
+`{"number": {...}}` 这类资源级 typed map。它只改变图表和结果表格如何显示这一列，
+不改变查询、数值或 evidence；不要为改单位去改写 HQL 或重跑查询。
+
+完整字段表、默认值、常见写法和合并规则见
+[display-format.md](references/display-format.md)，这里只记使用规则：
+
+- `suffix` 负责换算，`unit` 只追加文本。写 `{"suffix":"亿元"}` 既不缩放也不显示单位；
+  中文界面下“亿元”必须写成 `{"suffix":"100000000","unit":"元"}`。
+  `suffix` 的数值按当前界面单位体系解释：英文/德文界面会把 `100000000` 落到 Million，
+  所以单位文本要和界面语言一致；客户场景通常是中文界面。
+- 用户要求的单位同时要写进轴名，表头和图例才带单位：
+  query 用 `--expr-label revenue="净流入金额（亿元）"`，compose 用同一个 uid 配 formatter。
+- 原始值已经是百分比数值（15.32 而不是 0.1532）时不要再套 `percent`。
+- `--format` 的 uid 必须是 `--select` 保留下来的输出列；format 只能来自用户当轮要求，
+  不要照搬其他图或猜测。value 必须是 flat formatter，不要写 `{"number": {...}}` typed map。
+- 主题域（`--subject`）compose 的 measure 轴可能沿用数据集/指标已配置的格式，并在渲染时
+  归一化小数位、千分位或单位符号；需要精确控制展示格式时优先用数据集 `agent-compose`。
+
+字段的合并规则、更多示例和注意事项见 [display-format.md](references/display-format.md)。
+
 ### 命令形态
 
 ```bash
 hbi data-model query --app <app_id> --dataset <dataset_id> \
   --expr revenue="SUM({amount})" --expr-label revenue="销售收入" \
-  --title "各区域销售收入" --evidence --output json \
+  --title "各区域销售收入" --limit 1000 --evidence --output json \
   | hbi chatbi compose --app <app_id> --dataset <dataset_id> \
       --select revenue --order revenue \
       --diagnostics --intent-value '{"requiredOutputs":["revenue"]}' \
+      --input - --output json
+
+hbi data-model query --app <app_id> --dataset <dataset_id> \
+  --expr inflow="SUM({net_inflow})" --expr-label inflow="净流入金额（亿元）" \
+  --by customer_type="group({customer_type})" --limit 1000 \
+  --title "各客户类型净流入" --evidence --output json \
+  | hbi chatbi compose --app <app_id> --dataset <dataset_id> \
+      --select customer_type --select inflow --order customer_type --order inflow \
+      --format 'inflow={"suffix":"100000000","unit":"元","thousands":false,"decimal":2}' \
+      --diagnostics --intent-value '{"requiredOutputs":["customer_type","inflow"]}' \
       --input - --output json
 
 hbi chatbi query --subject <measure_subject_id> \
