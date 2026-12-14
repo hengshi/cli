@@ -134,6 +134,21 @@ FUNCTION(args) OVER (
 | `TODAY` / `NOW` | 当前日期/时间 |
 | `END_OF_*` | 周期结束时间 |
 
+### Time function aliases（容易混淆）
+
+`YEAR` / `QUARTER` / `MONTH` / `WEEK` / `DAY` / `DATE` / `HOUR` / `MINUTE` / `SECOND` 是 `TRUNC_*` 的别名（其中 `DAY` 和 `DATE` 都是 `TRUNC_DAY`）：返回**截断后的时间值**，不是数字分量。例如 `DAY({date})` 返回当天日期，`max(DAY({date}))` 返回最大日期，不是“最大日号”。
+
+需要数字分量时使用 `EXTRACT_*` 或其别名：
+
+| 目标 | 用法 |
+| --- | --- |
+| 日号（1–31） | `DOM({date})` 或 `EXTRACT_DAY({date})` |
+| 年内第几天 | `DOY({date})` 或 `EXTRACT_DOY({date})` |
+| 星期几 | `DOW({date})` 或 `EXTRACT_DOW({date})` |
+| 年 / 季 / 月 / 周 | `EXTRACT_YEAR` / `EXTRACT_QUARTER` / `EXTRACT_MONTH` / `EXTRACT_WEEK`（别名 `YOY` / `QOY` / `MOY` / `WOY`） |
+
+因此 `DAY({date}) = 28` 是日期和数字比较，不会命中“28 号”；应写成 `DOM({date}) = 28`。
+
 ### Scalar notes
 
 - 对 scalar helper，优先把它们当作“表达式积木”
@@ -159,6 +174,11 @@ FUNCTION(args) OVER (
 | `CALCULATEX` | first arg = precomputed expression; remaining args = one or more grouping expressions | 聚合后再算 | 常用于图表过滤或新增指标 |
 | `TOP_N` / `BOTTOM_N` | ranking-style post-aggregate helpers | Top/Bottom 排名 | 通常属于 rewrite-style family |
 | `ROLLUP_VALUE` | partial rollup helper | 部分维度聚合 | 常带 runtime context |
+
+`CALCULATEX` 的两个常见坑：
+
+- 第一个参数先按明细聚合，后面的参数是这次预聚合的分组维度。外层 query 的 `--by` **不会自动进入** `CALCULATEX` 子查询；需要按部门计算时，把 `{department}` 加进分组参数，否则所有部门会得到同一个全量结果。`CALCULATEX` 不会替你选期末日期：先按 [semantics-and-binding.md](../../hbi-chatbi/references/semantics-and-binding.md) 的时点/非可加指标规则选有效期末快照，再按部门汇总，不能对多日快照直接求和。
+- HQL 不允许聚合嵌套聚合。`sum(... FILTER (WHERE DAY({date}) = DAY(max({date}))))` 这类写法会报 `aggregate function cannot contain aggregate parameters`；先把 `max({date})` 单独查出，或用 `CALCULATEX` / 窗口表达式表达分区，不要把 `max(...)` 放进 `sum(...)`
 
 ### Retention / active / repetition families
 

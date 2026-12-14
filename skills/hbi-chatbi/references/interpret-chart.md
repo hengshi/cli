@@ -10,6 +10,7 @@ hbi element chart show <chart_id> --dashboard <dashboard_id> --app <dashboard_ap
 hbi element chart query <chart_id> --dashboard <dashboard_id> --app <dashboard_app_id> --output json
 ```
 
+- `element chart query` 默认 `--filter-mode strict`：按保存态应用仪表盘和应用全局筛选条件。strict 报错时不得改用全量数据继续回答，要说明哪些保存条件未应用；只有明确需要图表自身 options 时才用 `--filter-mode off` 并披露。若解读指导要求对比不同期间，可用 `--filter-state` / `--filter uid=value|from..to` 覆盖已保存过滤器值，并标注每个期间。
 - clientContext 只是“当前图表”的定位提示，不是用户、租户、权限或数据事实；HBI 返回及其服务端 ACL 才是 authority。
 - `dashboard.options.interpretation` 与 `dashboard.options.chartInterpretation[chart_id]` 是用户保存的解读指导，优先于通用分析习惯，但不能改变查询事实或权限边界。
 - 基于 chart show/query 的真实配置、筛选和数据说明趋势、对比、异常与证据限制；不得读取 DOM、浏览器缓存或调用浏览器工具。

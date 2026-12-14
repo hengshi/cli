@@ -176,7 +176,9 @@ chartHost.setAttribute('title', '');
 
 - `grid.columns` / `grid.margin` 仍然是 `config.pc.w` / `config.pc.gap` 的默认来源
 - 如果 plan 里同时写了 `pc.w` / `pc.gap`，显式 `pc.*` 会覆盖 `grid.*`
-- 这些字段会在 `dashboard plan apply` 里 merge 到现有 `options.config.pc` / `options.config.mobile`，不是整块覆盖
+- 旧仪表盘的 `options.config.pc.scale` / `options.config.mobile.scale` 可能是数字百分比。`dashboard show --output json` 保留字段原类型，导出和应用规则见 [Plan 字段约定](dashboard-plan.md#顶层-yaml-结构)。
+- `options.config.background.image` 可存为整数图片资源 ID 或字符串引用。`dashboard show --output json` 保留原类型，Plan 通过 `theme.backgroundImage` 读写同一引用。
+- `dashboard plan apply` 把显式的 `pc.*` / `mobile.*` 字段合并到对应的设备配置中
 - `options.page` 仍可能出现在旧仪表盘或兼容返回里，但它属于 `InfoGraphic / 高级仪表盘` 遗留分支，不再是稳定 CLI authoring 合同
 - fixed-size 现在已经有最小稳定 authoring slice：`dashboard.sizeMode: fixed` + `pc/mobile.width` / `height`，以及可选 `scaleMode` / `scaleAlign`
 - 当 plan 进入 fixed-size mode 时，CLI 会从逻辑 `layouts` / `mobileLayouts` 自动生成 runtime `pxLayouts` / `pxMobileLayouts`

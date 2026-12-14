@@ -15,9 +15,10 @@ recipe 的 metric 使用真实聚合表达式，time field 必须来自 context 
 - “增长多少 / 增加多少 / 减少多少 / 变化多少”未出现比例词时，返回绝对增量，使用 `previous_growth`。
 - “增长率 / 增幅 / 百分比 / 比例”才返回比例，使用 `previous_growth_rate`。
 
-HQL literal 始终使用单引号。以下示例明确要求本期订单数和月环比绝对增量，`'<period>'` 不是 shell quoting：
+HQL literal 始终使用单引号。以下示例明确要求本期订单数和月环比绝对增量，`'<period>'` 不是 shell quoting。示例中的单数 Top 1 未指定返回条数，按下文规则探测确认唯一后，再运行终态查询。
 
 ```bash
+set -o pipefail
 hbi data-model query --app <app> --dataset <dataset> \
   --expr orders="count({订单号})" \
   --expr delta="previous_growth(count({订单号}), 'month', 1, {入店日期})" \
@@ -44,6 +45,8 @@ hbi data-model query --app <app> --dataset <dataset> \
 
 本期时间 bucket 必须保留在 query 的 `--by` 中。chart 是否展示当前时间 bucket 取决于问题主语：固定期间内“哪个实体最高/最低/增长最快”只需要实体和 comparison metric；“哪些/有哪些/哪几个/前 N/列表”或明确要展示期间时，输出当前时间 bucket。若同一句同时出现“增长率最快/最高/最低”和“哪些/有哪些/哪几个”，不要把它改写成单数“哪个”；即使 `--limit 1`，最终 compose 仍选择实体、本期时间 bucket、comparison metric。
 
+未指定返回条数的单数“哪个实体最高/最低/增长最快/同比最大”的唯一性同样必须探测。按 [Top 1 指南](top-n-and-projection.md#单数-top-1-的唯一性必须探测)，用相同的过滤、分组、指标和排序跑 `--limit 2`。确认唯一后用 `--limit 1` 产出最终 evidence。若发现并列，按该指南枚举同值实体、核对返回范围，并按排序方向标注。仅要求展示同比或环比的前 N 名时，执行一条带 `--limit N` 的最终 query。
+
 当问题同时要求本期指标和环比/同比/上期比较值时，本期 time bucket 是解释 comparison 的必要列，即使问题看起来是固定期间 Top 1。投影顺序为实体维度 → 当前 time bucket → 本期指标 → comparison metric。若问题是英文 `from <previous period> to <current period>` / `in <current period>` 或强调期间本身，并且只展示 comparison metric，则投影顺序为当前 time bucket → 实体维度 → comparison metric。
 
 例如“2023 年相对 2022 年增长率最高的商品”终态筛选应是 `"{日期} >= '2023-01-01' AND {日期} < '2024-01-01'"`，而不是同时查询 2022 与 2023。`previous_growth_rate(..., 'year', 1, {日期})` 仍会得到 2023 相对 2022 的结果。
@@ -65,9 +68,10 @@ year({日期}) = year('2024-01-01')
 
 若用户未指定时间字段，先遵从 dataset/field description；只剩一两个合理候选时，分别跑有界 query 并在证据足够时停止 fan-out。
 
-若最终 query 需要 helper 输出验证，compose 使用 `--select` 仅保留用户要求的列。对“增长率最快的商品”这类 comparison-only 问题，第一条 query 就应保留 `year({日期})` 的当前时间 bucket；即使 query 同时计算 `sales`，终态也应显式投影为：
+若最终 query 需要 helper 输出验证，compose 使用 `--select` 仅保留用户要求的列。对“增长率最快的商品”这类 comparison-only 问题，第一条 query 就应保留 `year({日期})` 的当前时间 bucket。以下展示确认唯一后如何显式投影。
 
 ```bash
+set -o pipefail
 hbi data-model query --app <app> --dataset <dataset> \
   --expr sales="sum({销量})" \
   --expr growth_rate="previous_growth_rate(sum({销量}), 'year', 1, {日期})" \
@@ -78,6 +82,7 @@ hbi data-model query --app <app> --dataset <dataset> \
   | hbi chatbi compose --app <app> --dataset <dataset> \
       --select item --select year --select growth_rate \
       --order item --order year --order growth_rate \
+      --format 'growth_rate={"percent":"%","decimal":2}' \
       --diagnostics --intent-value '{"requiredOutputs":["item","year","growth_rate"],"helperOutputs":["sales"]}' \
       --input - --output json
 ```
@@ -105,6 +110,7 @@ period comparison 的输出列必须显式白名单，不要依赖 compose 默�
 `previous` / `previous_growth` / `previous_growth_rate` 是派生公式，没有数据集字段或指标可以回填业务名；不提供显示名时，图例和表格列头显示的是 uid（例如 `yoy`、`mom`）。这类输出列必须用 `--expr-label UID=TEXT` 提供用户语言的可读名：
 
 ```bash
+set -o pipefail
 hbi data-model query --app <app> --dataset <dataset> \
   --expr sales="sum({销售额})" \
   --expr yoy="previous_growth_rate(sum({销售额}), 'year', 1, {日期})" \
@@ -114,7 +120,10 @@ hbi data-model query --app <app> --dataset <dataset> \
   --by month="month({日期})" --title "销售额月度同环比" --evidence --output json \
   | hbi chatbi compose --app <app> --dataset <dataset> \
       --select month --select yoy --select mom \
-      --order month --order yoy --order mom --diagnostics --input - --output json
+      --order month --order yoy --order mom \
+      --format 'yoy={"percent":"%","decimal":2}' \
+      --format 'mom={"percent":"%","decimal":2}' \
+      --diagnostics --input - --output json
 ```
 
 规则：
@@ -129,3 +138,7 @@ hbi data-model query --app <app> --dataset <dataset> \
 - `previous` / `previous_growth` / `previous_growth_rate` 必须在 query 中保留本期时间 bucket 作为 comparison axis；
 - period comparison 若展示本期指标与 comparison 输出，当前 time bucket 也应展示，顺序通常为实体 → 当前 time bucket → 本期指标 → comparison；若只展示 comparison 输出且用户按英文 `from/to/in <period>` 或“按月/季度”等期间提问，当前 time bucket 放在实体前；
 - 用户只问增长率、增量或上期值时，本期聚合值只是 query helper，必须从 compose 排除。
+- `previous_growth_rate` 采用派生比率的百分比口径，上面的示例使用默认的两位小数。
+  `previous` / `previous_growth` 是数值或差值，默认用普通数字格式。正文按同一 evidence 换算，
+  格式规则见 [display-format.md](display-format.md) 的
+  “派生比率的默认百分比”。

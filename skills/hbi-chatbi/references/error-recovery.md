@@ -7,6 +7,14 @@
 - 先读 CLI 的真实错误文本（`error.message`、`error.errorCode`、`exitCode`），不要根据现象猜原因。
 - 内部错误只在 loop 内修复，不作为最终回答内容；最终回答只描述业务结论和必要的失败语义。
 
+## 命令执行与失败判定
+
+- `hbi` 失败时会返回非零退出码，并把错误 envelope 写到 stderr。**不要把 hbi 命令放进 `| head` / `| jq` 这类管道后再判断成功**：管道只保留最后一条命令的退出码，`| head -c` 或 `| jq` 成功会把前面的失败掩盖成 `exitCode=0`。
+- 需要限制输出时用 CLI 自己的 `--limit` / `--select` / `--output`，不要用 `| head -c` 截断 hbi 输出。
+- 必须组合命令时：用 `set -o pipefail;` 前缀，并用 `&&` 而不是 `;` 串联有依赖的命令；前一条失败后不要继续解析它的输出文件。
+- 看到输出里有顶层 `"error"` 就按失败处理，即使外层退出码是 0；`jq` 读出 `null` 不等于“没有数据”，可能是上一条命令已经失败。
+- 字段或函数报错时，先看 `hbi chatbi context --app <app> --dataset <dataset>` 或 `hbi data-model query ... --capability`；只读任务不要用 `hbi data-model show`，delegated 只读策略会返回 `POLICY_DENIED`。不要猜 `countd` 这类函数名。
+
 ## HQL / having 失败
 
 - `--having` 可以直接引用 `--expr` 和 `--by` 的 uid，CLI 会在发送前展开：`--expr` uid → 保存表达式，`--by` uid → 维度表达式。
@@ -21,6 +29,42 @@
 - `ready=true` 但没有 `luiChart`：问题适合可视化且诊断给出具体原因时，做一次针对性修正；否则按文本回答并完成本轮，不要伪称已生成图表。
 - 同一个 compose 不要原样重复。runtime-managed receipt 会累积本轮图表（最多 8 张），最后一次 `ready=true` 的 stdout 已包含全部图表。
 - 如果图表无法生成但 query evidence 已足够，直接输出文本答案；单一汇总指标仍应尝试 KPI 图。
+
+## 空结果与动态参数
+
+- 同一 scope 连续两次空结果时，停止换分组、换维度或换产品代码重试；先核对时间范围、产品或参数绑定，以及默认参数是否与外层 filter 一致，再决定澄清或说明限制。
+- 数据集或所选指标公式使用动态参数时，默认值可能来自列表首项；参数绑定是否用 `--param` 一律按主技能「绑定核心规则」判定（含所选指标/字段保存表达式的检查），恢复阶段不要另做 `querySourceUsage` 判定，也不要把已绑定的 `--param` 改成外层 `where`。不要连续试探不同产品代码；参数无法确定时，明确说明当前默认范围并请用户确认。
+- **带 `--param` 的查询不要在未知结果时直接 pipe 给 compose。** 先落盘 evidence，检查退出码和行数，再决定是否出卡；零行结果先说明参数范围或澄清，不能先返回一张空卡。
+
+  ```bash
+  set -o pipefail
+  evidence="$(mktemp)"
+  hbi data-model query ... --param "产品代码[]=019657" --evidence --output json > "$evidence" \
+    || { cat "$evidence" >&2; exit 1; }
+  rows="$(jq -er '.result.data | if type == "array" then length else error("result.data must be an array") end' "$evidence")" \
+    || { cat "$evidence" >&2; exit 1; }
+  if [ "$rows" -eq 0 ]; then
+    # 参数待核对：说明当前参数范围或澄清，不调用 compose
+    :
+  else
+    hbi chatbi compose ... --input "$evidence"
+  fi
+  ```
+
+  有数据时用 `compose --input` 消费同一份 evidence，不要为了检查行数再查一次。只有一行且数值为 0 是正常结果，不能按零行拦截。
+
+  subject 查询**不能带 `--evidence`**（CLI 会以退出码 4 拒绝）；完整带参写法是：
+
+  ```bash
+  set -o pipefail
+  evidence="$(mktemp)"
+  hbi chatbi query --subject <subject_id> \
+    --measure sales=<measure_id_or_field_name> --by month="month({date})" \
+    --param "产品代码=019657" --param-app <APP_ID> --output json > "$evidence" \
+    || { cat "$evidence" >&2; exit 1; }
+  ```
+
+  subject 的 evidence 结构相同，后续行数检查和 `compose --input "$evidence"` 复用上面的逻辑，不要改用数据集命令或补 `--evidence`。
 
 ## 时间与轮次预算
 

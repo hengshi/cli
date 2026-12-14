@@ -163,6 +163,12 @@ hbi app import-template template.hstpl --area personal-area
 - `app import-template` 是**从模板新建应用/数据包**：它把 `.json/.hstpl` 导入到目标目录；如果不传 `--folder`，就落到 `--area` 的根目录
 - 当前 `app import-template` 主要对齐前端创作区 / 数据集市里的目录级“导入模板”入口，目标空间优先用 `personal-area`、`public-area`、`data-mart`
 
+受密码保护的模板仍使用 `.hstpl`。通过标准输入提供密码，不要写到命令参数或任务日志中。普通应用和普通模板不需要传凭据。
+
+- 复制和导出受保护的应用时，用 `--password-stdin` 传一行源应用密码。导入加密模板并新建应用时，用同一选项传一行文件密码。
+- 覆盖现有应用时，用 `--credentials-stdin` 传 JSON。加密文件用 `templatePassword`，受保护的目标应用用 `targetAppPassword`；两者都受保护时两个字段都要传。替换成功后，受保护的目标应用保留自己的密码。
+- 开启、改密、关闭和重置保护由有权限的用户在 Sense 应用设置中操作。重置只影响当前应用，已导出的模板和独立副本继续使用各自原来的密码。
+
 ### 4. 模板迁移后的高频替换
 
 ```bash

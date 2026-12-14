@@ -2,9 +2,14 @@
 
 先判断日期的语义：如果用户只用日期限定一个报告期，而没有问“按月/每天/趋势/哪个期间”，日期是 filter，不是 chart 列。“过去 N 天/月/年”“近 N 期”“2023 年”“截至某日”都只是报告窗口；它们本身不构成时间序列。
 
+时点/快照指标（库存、余额、人数、门店数等）的期间语义是“期间末/期间内最新快照”，不是期间内所有日期求和；用户未给日期时取最新可用日期并说明。详见 [semantics-and-binding.md](semantics-and-binding.md) 的「时点 / 非可加指标」。
+
+取期末值时优先用明确的日期边界（例如 `{date} = '2026-08-31'`），不要用 `DAY()` 猜日号：HQL 的 `DAY()` 是 `TRUNC_DAY` 的别名，返回截断后的日期；取 1–31 的日号要用 `DOM()` / `EXTRACT_DAY()`。详见 hql-expert 的 `function_reference.md` 的「Time function aliases」。
+
 固定期间 KPI 只投影请求指标：
 
 ```bash
+set -o pipefail
 hbi data-model query --app <app_id> --dataset <dataset_id> \
   --expr sales="sum({sales})" \
   --where "{date} >= '2023-09-01' AND {date} < '2023-10-01'" \
@@ -18,6 +23,7 @@ hbi data-model query --app <app_id> --dataset <dataset_id> \
 固定期间 Top N 或实体比较投影实体和请求指标；不要因 query 使用日期 filter 而选择日期列：
 
 ```bash
+set -o pipefail
 hbi data-model query --app <app_id> --dataset <dataset_id> \
   --expr sales="sum({sales})" \
   --by brand="group({brand})" \

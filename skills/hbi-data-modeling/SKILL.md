@@ -204,7 +204,7 @@ hbi data-model join-add \
    当前数据集字段写 `{field}`；联表字段如果字段名在所有 join 关系里唯一，也可以直接写 `{field}`，CLI 会自动改写成 relation-qualified 引用；分组用重复的 `--by`，过滤用重复的 `--where`，聚合后过滤用重复的 `--having`。
    旧的单个位置参数 HQL 仍兼容，并等价于输出 uid 为 `value` 的单指标表达式。新查询优先使用显式 uid：
    - `--expr sales="SUM({amount})"` 会生成一个输出 uid 为 `sales` 的度量轴
-   - `--expr orders="COUNT({order_id})"` 可和其它 `--expr` 重复传入，形成多指标结果；应优先使用 context 中已知字段，不要默认假设后端接受 `COUNT(*)`
+   - `--expr orders="COUNT({order_id})"` 可和其它 `--expr` 重复传入，形成多指标结果；应优先使用 context 中已知字段，后端不接受 `COUNT(*)`
    - `--by region="group({region})"` 会生成一个输出 uid 为 `region` 的分组轴
    - `--by group({region})` 会变成 `group({{dataset_id}}.{region})`，uid 是 `region`
    - `--by month({created_at})` 会变成 `month({{dataset_id}}.{created_at})`，uid 是 `created_at_month`

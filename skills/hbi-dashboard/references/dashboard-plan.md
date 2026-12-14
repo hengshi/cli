@@ -174,6 +174,8 @@ dashboard:
 - 全部使用 `camelCase`
 - `grid` 和 `theme` 可省略，省略时走默认值
 - `pc` / `mobile` 是当前 plan 已支持的顶层 device 安全子集
+- `pc.scale` / `mobile.scale` 新建配置时推荐写字符串，如 `fixed` 或 `"1*1"`。旧仪表盘的数字表示百分比，例如 `50` 表示 50%。`dashboard plan export` 保留原字段类型，`validate` 和 `apply` 都接受数字，应用时仍以数字写回。
+- `theme.backgroundImage` 接受已上传的整数图片资源 ID 和既有字符串引用。导出和应用保留原类型，例如 `17` 与 `"17"` 各自往返。计划只携带图片引用，应用到其他应用时需使用目标应用可访问的图片资源。
 - 如果要固定尺寸画布，显式写 `dashboard.sizeMode: fixed`，再在 `pc` / `mobile` 下写 `width` / `height`，必要时补 `scaleMode` / `scaleAlign`
 - fixed-size authoring 只写逻辑布局和 device 画布参数；CLI 会自动生成 runtime `pxLayouts` / `pxMobileLayouts`，不要在 plan 里手写这两个分支
 - `unlimitedWidth` / `unlimitedHeight` 这类更深 fixed-size mode 选项当前仍不属于稳定 plan surface

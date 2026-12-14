@@ -108,8 +108,48 @@
 
    两种 identity 不得混用。主题域 context 的 `candidateMeasures`、维度和函数是查询 authority：
    普通主题域的指标 key 是正整数 measure ID，动态主题域的指标 key 是字符串 `fieldName`。
+   `hbi chatbi query --measure` 按 key 的形状本地编码：纯数字且不超过 2^53-1 时按数值
+   measure ID 输出 JSON 数字，其余（含非数字 `fieldName` 和超过 2^53-1 的纯数字
+   `fieldName`）保留为字符串。纯数字的动态 `fieldName` 虽然看起来像 ID，也必须按 context
+   给的字符串原样传入；不要把它的数值形式自行改写成别的数字。
    主题域 context 每次最多返回 256 个候选指标。若 `truncated=true` 且目标指标不在
    `candidateMeasures` 中，使用用户问题里的完整业务指标短语执行
    `hbi chatbi context --subject <id> --query "<完整指标短语>" --output json`。
    不要通过扩大 limit 或无条件翻页把整个主题域塞进上下文；只有过滤结果仍有
    `hasMore=true` 且确实需要继续查找时，才使用 `--offset` / `--limit` 读取下一页。
+
+   主题域绑定先看 `candidateMeasures[].dimensions`，不要在主题域顶层 `fields` 或另一个
+   `measures` 投影里重新找维度。`measures[].dimensions=null` 不是继续枚举的理由；
+   `candidateMeasures` 已给出的维度就是 authority。当目标指标与问题维度已经匹配
+   （例如指标「毛利额」的 `dimensions` 含「产品线1」，用户问「每个产品线」），立即用该指标
+   key 和该维度发起 `hbi chatbi query --subject ...`：
+
+   - 维度标签允许业务后缀差异：`产品线` 与 `产品线1` 在唯一匹配时视为同一业务维度；
+     多个候选或语义不清时才按澄清契约提问。
+   - 一旦指标和维度已确定，下一次数据动作必须是 query（或一次有界 literal value-search），
+     不得再读同主题域 context、扫描顶层 `fields`、比较同名近似字段或反复读取同一 context 文件。
+   - 若候选维度都不匹配，先用 `context --subject <id> --query "<完整指标短语>"` 收窄指标；
+     仍不匹配才澄清，不要无条件翻页或全量枚举。
+
+## 应用参数
+
+dataset context 的 `queryCapability.appParams`、subject context 的 `appParams` 列出当前应用参数。只有 dataset scope 的 `queryCapability.appParams[].querySourceUsage` 表示当前数据集源是否消费该参数：`consumed` 表示 dataset SQL/视图、where 等已保存定义实际引用它；`not-consumed` 表示数据集源不引用同名参数，此时还要检查本轮实际选中的指标/字段保存 `expression`；`unknown` 表示无法确认（旧服务端可能没有该字段）。subject context 没有该字段，普通筛选值继续按已授权维度用 `--where`。先分清：
+
+- `subType=DYNAMIC` 或 `defaultSource=datasetFirstValue`：默认值是数据集字段的首个值，不是用户问题里的值；
+- `subType=RANGE`：按 `period` / `granularity` / `minValue` / `maxValue` 传日期范围；
+- dataset context 的 `queryCapability.appParams[].multiValue=true`：用 `--param NAME[]=VALUE` 强制数组（只选一项也要数组）；同名重复也会合并为数组。
+- subject context 的参数多值开关在参数定义的 `options.multiValueConfig.enable`，不是扁平的 `multiValue`。该开关为 true 时，即使只选一项也必须写 `--param NAME[]=VALUE`，否则服务端不会按列表补齐 SQL `IN` 的括号和引号。
+
+dataset scope 下，用户点名了产品、日期、分类等参数值时，按该参数的 `querySourceUsage` 处理：`consumed` 时必须用 `--param NAME=VALUE` 显式绑定，不能依赖默认值；`not-consumed` 时还要检查本轮实际选中的指标/字段保存 `expression` 是否引用该参数（`{{%<参数名>}}`），有引用时用 `--param`，都不引用时才按普通维度用外层 `--where`（否则用 `--param` 会成功返回但没有限定用户指定的值）；`unknown` 或旧服务端缺少该字段时说明限制或澄清。subject scope 不做这个判定，普通筛选值按已授权维度用 `--where`。`consumed` 或所选表达式引用参数时，也不要用外层 `--where` 去“覆盖”源查询实际消费的参数：
+
+```bash
+hbi data-model query --app <app> --dataset <dataset> \
+  --param "产品代码[]=019657" --param "开始日期=2026-12-03" --param "结束日期=2026-12-09" \
+  --expr ... --evidence --output json
+```
+
+参数属于**实际执行取数的数据包**（dataset 所属应用），不属于发起请求的仪表盘应用。跨数据包图表不要按仪表盘应用的参数定义去猜；`--app` 只决定请求上下文，CLI 不会把参数写死到仪表盘应用。
+
+`chatbi query --subject ...` 同样支持 `--param`；subject 查询没有 URL app id，使用 `--param` 时必须同时传 `--param-app <APPLICATION_ID>`。这个 ID 取所选 `candidateMeasures[].appId`（指标实际所属的数据应用），不是主题域目录 id；选择的多个指标分属不同应用时，不要猜一个 app id，先澄清参数归属。多值判断按该指标所属数据应用的参数定义读取 `options.multiValueConfig.enable`，不要套用 dataset context 的扁平 `multiValue`。只有 subject context 能确认参数定义和取值时才传 `--param`；不要为了反查参数值改走 `hbi data-model value-search`，它需要独立的应用或数据集读取权限，仅有主题域授权的用户会被 `POLICY_DENIED` 拦截。无法确认时澄清。
+
+带 `--param` 的查询先落盘 evidence，再在查询和 compose 之间检查退出码与行数；零行时先说明参数范围或澄清，不要直接 compose 出空卡。具体命令见 [error-recovery.md](error-recovery.md) 的「空结果与动态参数」。

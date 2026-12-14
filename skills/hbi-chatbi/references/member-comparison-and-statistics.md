@@ -11,6 +11,7 @@
 5. 将比较维度和两个比较值都投影给 compose，作为结论的可见证据。
 
 ```bash
+set -o pipefail
 hbi data-model query --app <app_id> --dataset <dataset_id> \
   --expr a_sales="sum({销量} * {售价}) filter(where {品牌} = '优乐美')" \
   --expr b_sales="sum({销量} * {售价}) filter(where {品牌} = '香飘飘')" \

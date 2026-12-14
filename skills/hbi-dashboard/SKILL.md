@@ -34,7 +34,7 @@ confirmation receipt 或明确 route admission，不能通过 dashboard skill �
 
 Sense 7.0 中，自动建模（`AUTO`）数据包的图表可引用包内任意数据集；手工建模（`MANUAL`）数据包的图表只能引用已有数据模型的主表和从表。AUTO 的跨数据集关联仍由服务端根据公共维度校验和推导；字段引用规则见 `hbi-data-modeling`。
 
-CLI 创作需要区分角色业务含义时，显式填写 `axes[].label`。例如，将 creator / updater 对应的指标分别命名为“创建人计数”“更新人计数”；轴位和显示名称的区别见 `references/chart-axes.md`。
+CLI 制图需要区分角色业务含义时，显式填写 `axes[].label`。例如，将 creator / updater 对应的指标分别命名为“创建人计数”“更新人计数”；轴位和显示名称的区别见 `references/chart-axes.md`。
 
 ## 常用命令入口
 
