@@ -59,9 +59,9 @@
 
    当 `model-candidates` 或 dataset `context` 返回 `modelingType=AUTO` 时，候选只包含物理数据集，
    `datasetId` 必须直接取自该候选；不要传 `--relation`、手工写 join 或 `datasetIds`。AUTO 的关系由
-   服务端根据公共维度规划，只有这时才可使用 AUTO 角色引用。最终仍运行标准的
-   `hbi data-model query ... --evidence | hbi chatbi compose ...`，并把 evidence 原样传给 compose。
+   服务端根据公共维度规划，只有这时才可使用 AUTO 角色引用。
    `guidance` 是这一约束的机器可读提示；不把 AUTO 的规则外推到 `modelingType=MANUAL`。
+   最终按主技能的 [查询与 compose](../SKILL.md#查询与-compose) 传递原始 evidence。
 
    AUTO 对当前 scope 允许的每个相关物理数据集分别读取 context，不使用 `--relation` / `--delta`
    扩展关系；使用 `--section` 时保留实际存在的 `modelingType` 和 AUTO `guidance`。跨数据集引用使用
