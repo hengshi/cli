@@ -13,13 +13,14 @@
 - 需要限制输出时用 CLI 自己的 `--limit` / `--select` / `--output`，不要用 `| head -c` 截断 hbi 输出。
 - 必须组合命令时：用 `set -o pipefail;` 前缀，并用 `&&` 而不是 `;` 串联有依赖的命令；前一条失败后不要继续解析它的输出文件。
 - 看到输出里有顶层 `"error"` 就按失败处理，即使外层退出码是 0；`jq` 读出 `null` 不等于“没有数据”，可能是上一条命令已经失败。
-- 字段或函数报错时，先看 `hbi chatbi context --app <app> --dataset <dataset>` 或 `hbi data-model query ... --capability`；只读任务不要用 `hbi data-model show`，delegated 只读策略会返回 `POLICY_DENIED`。不要猜 `countd` 这类函数名。
+- 字段或函数报错时，先看 `hbi chatbi context --app <app> --dataset <dataset>`（subject 用 `hbi chatbi context --subject <subject>`）或数据集入口的 `hbi data-model query ... --capability`；只读任务不要用 `hbi data-model show`，delegated 只读策略会返回 `POLICY_DENIED`。不要猜 `countd` 这类函数名。
 
 ## HQL / having 失败
 
 - `--having` 可以直接引用 `--expr` 和 `--by` 的 uid，CLI 会在发送前展开：`--expr` uid → 保存表达式，`--by` uid → 维度表达式。
 - 多个 `--having` 是 AND；需要 OR 时重复 `--having-any`（组内 OR），两组之间是 AND。例如 `--having "c > 0" --having-any "a > 0" --having-any "b > 0"` 表示 `c > 0 AND (a > 0 OR b > 0)`。flat OR 一律用 `--having-any`，不要写成单条字符串；只有 `--having-any` 表达不了的嵌套混合布尔（例如 `(a > 0 OR b > 0) AND (c > 0 OR d > 0)`）才写成单条 `--having`。
 - 本地会拒绝的情况：无法识别的标记（拼写错误、未加引号的字符串）或无法解析的语法。按错误文本修正，不要原样重试。
+- 服务端语法失败（`error/hql-gramma-error`）：先按错误修正 HQL，再沿用原查询参数重跑，不要改变输出结构。需要单独校验时，服务端支持该能力的版本可把原查询的 `--evidence` 去掉并改用 `--validate`（两者互斥）；老版本或 subject 查询没有 `--validate`，subject 按 `hbi chatbi context --subject <subject>` 核对维度和指标后重试，不要照提示改跑数据集命令。
 - 如果仍出现 `HBI_COMMAND_FAILED` / `error/hql-cast-fail`：通常是常量类型不一致（数字别名与字符串比较），改成匹配的类型；仍失败再去掉 `--having`，按相关指标排序取有界 Top N，并在回答里说明筛选口径。
 - 保持 HQL 语法：字符串用单引号、列表用 `in ['A', 'B']`、uid 用短 ASCII 标识符；不要直接搬 SQL 写法。
 
