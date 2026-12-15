@@ -25,6 +25,7 @@ hbi element chart query <chart_id> --dashboard <dashboard_id> --app <dashboard_a
 
 - `selectedDashboard` 是整盘读取的服务端权限边界；scope 里的 `applications` 是看板图表实际读取的数据包（服务端推导），可用于新的分析；clientContext 中的当前筛选值只是有界 view hint，不能扩大 app、dashboard 或 chart 范围。
 - 已保存图表查询（`element chart query`）默认使用 `--filter-mode strict`：CLI 会按保存态把仪表盘和应用全局筛选条件展开成该图表的 `outerWhere` 后取数，与仪表盘快照使用同一组保存条件。任一适用筛选器无法解析，或应用全局条件无法读取（403/404）时，命令会报错，不得改用全量数据继续回答；只有明确需要「图表自身保存的 options」时才使用 `--filter-mode off`，并在回答中说明哪些保存条件未应用、查询实际使用的数据范围。存在非空 `filters[]` 或 `filterCount > 0` 时不得声称「仪表盘没有筛选器」；`filtersUnavailable` 为 true 时说明应用全局条件未能读取，不要断言没有筛选器。
+- 当 `clientContext.view.filters` 给出了页面当前生效的筛选值（可能是用户手选、不同于保存态默认值）时，只对**带完整 `value`** 的项用 `--filter-state` / `--filter` 覆盖保存值后查询同一保存图表，并在回答中说明本轮实际条件。`uid` 取自 `view.filters` 项；`dashboard-context` 摘要用于定位图表和参考保存态，但可能被截断，不能因为某个完整条件未出现在摘要中就丢弃它，直接交给 `hbi element chart query` 的 strict 校验合并仪表盘本地与应用全局保存过滤器。整盘清单没有逐图联动范围：逐图只传作用于该图表的 uid；若 CLI 报 `saved filter <uid> does not apply to chart`，仅移除被拒的该项后按 strict 重试，保留其余有效覆盖和 strict 校验。`view.filters` 中带 `value` 的项按真实业务值处理（新版客户端不会发送控件状态标记，字面值 `ALL` 也可能是真实业务选项；仅旧客户端传来的状态标记且保存值列表中没有该业务选项时才跳过覆盖）；只有没有完整 `value` 或值无法安全映射的项才跳过覆盖，`filtersTruncated` 为 true 只说明清单不完整，不能跳过其他完整项，回答必须说明哪些当前条件未应用及实际取数范围，不得用保存态默认值冒充当前值。当 `clientContext.surface=subscription_interpretation` 时，`view.filters` 只用于说明订阅筛选范围，不要用于覆盖保存态过滤器；按保存态查询并保留明确要求的跨期比较。优先用 JSON `--filter-state` 传递覆盖值以保留原始字符串（包括前导/尾随空格）。文本等值条件的标签可能包含 `..`（例如 `A..Z` 或 `2025-01-01..2025-12-31`），必须写成对象形式 `{"label":{"value":"A..Z"}}`，否则 CLI 会把裸字符串按日期范围解析；真正的日期范围继续使用 `from..to` 或 `{"from":"...","to":"..."}`。
 - 如果 `dashboard.interpretation` 或 `charts[].interpretation` 明确要求对比不同期间，可以对同一保存图表覆盖已保存过滤器的值，分别取数。覆盖不限于日期：标准 `filter` 的标量/数组值（如枚举、字符串、数字）同样支持，日期范围只是其中一种写法：
   ```bash
   hbi element chart query <chart_id> --dashboard <id> --app <app_id> \
@@ -34,7 +35,7 @@ hbi element chart query <chart_id> --dashboard <dashboard_id> --app <dashboard_a
   hbi element chart query <chart_id> --dashboard <id> --app <app_id> \
     --filter 'region=华东'
   ```
-  `uid` 必须来自 `dashboard-context.filters[].uid`；覆盖只替换值，不新增字段/数据集/filter，也不能和 `--filter-mode off` 一起使用。每个结论都要标注实际期间。无法安全应用的覆盖会让 strict 报错，此时披露而不是改用全量数据；不要为了对比期间去 compose 新图表。
+  `uid` 来自 `view.filters` 项或 `dashboard-context.filters[].uid`（摘要截断时仍以完整传入的 `uid` 交给 strict 校验）；覆盖只替换值，不新增字段/数据集/filter，也不能和 `--filter-mode off` 一起使用。每个结论都要标注实际期间。无法安全应用的覆盖会让 strict 报错，此时披露而不是改用全量数据；不要为了对比期间去 compose 新图表。
 - 整盘解读必须同时应用两级已保存指导：`dashboard.interpretation` 约束整盘分析思路，`charts[].interpretation` 约束对应图表的分析重点；二者都是指导，不是数据事实或权限依据。
 - 优先覆盖仪表盘的核心指标、趋势、对比和异常；图表很多时按标题、类型和解读指导选择相关图表，避免无差别重复查询。
 - 每个结论必须来自对应 chart query 的真实结果。不得读取 DOM，不得重新运行 compose 生成重复图表。
@@ -59,6 +60,6 @@ hbi chatbi query --subject <measureSubjectId> --measure <uid>=<key> --by <uid>=<
 ```
 
 - 数据范围由 scope 的 `applications` 决定（看板图表实际读取的数据包）；`applications` 之外的应用和数据集仍然拒绝。
-- 看板当前的筛选值只是 view hint，不会自动套用到新查询；回答中要说明这一点。
+- 看板当前的筛选值只是 `view.filters` 提示，不会自动套用到 `data-model query` / `chatbi query` / `compose` 新查询；回答中要说明这一点。补查月度、同比等比较时，必须按 `SKILL.md` 的过滤条件绑定方式把已核实的非时间筛选条件显式绑定到新查询（例如同样的 `大区` 取值）；无法等价映射时只保留主图表结论并说明比较范围限制。
 - 严格权限检查、`POLICY_DENIED`、403 都是最终结果：如实说明，不重试，也不换命令或换数据集绕过。
 - 已保存图表仍是“解读当前仪表盘”的首选证据；不要用新查询重建已有图表。
