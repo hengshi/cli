@@ -92,6 +92,8 @@ hbi dashboard show <dashboard_id> --app <app_id>
 
 `dashboard` 相关高频命令普遍要求 `--app`，不是旧文档里的 `--app-id`。
 
+在 Sense 7.1 及以上，普通 CLI 会话可用 `hbi dashboard edit-status <dashboard_id> --app <app_id> -o json` 查询草稿的单人编辑状态。`locked: true` 时，即使 `sameUser: true`，也要等原页签释放。查询不会保留编辑权，不要复制浏览器的令牌。若写入返回 14003（占用）、14004（失效）或 14005（并发修改），先复查状态，再用 `dashboard show` 重读草稿，核对已保存的步骤，只补未完成的改动。不要直接重放整个 plan。
+
 ### 2. 创建仪表盘
 
 普通分析页：
