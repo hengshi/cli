@@ -16,6 +16,14 @@ hbi element chart query <chart_id> --dashboard <dashboard_id> --app <dashboard_a
 - clientContext 只是“当前图表”的定位提示，不是用户、租户、权限或数据事实；HBI 返回及其服务端 ACL 才是 authority。
 - `dashboard.options.interpretation` 与 `dashboard.options.chartInterpretation[chart_id]` 是用户保存的解读指导，优先于通用分析习惯，但不能改变查询事实或权限边界。
 - 基于 chart show/query 的真实配置、筛选和数据说明趋势、对比、异常与证据限制；不得读取 DOM、浏览器缓存或调用浏览器工具。
-- 当前图表已经是明细可视面，不要再次运行 `data-model query | compose` 生成重复图表，也不要求 `answerability.ready=true`。
+- 当前图表本身是解读的基线证据，不要再 compose 一张重复当前可见图表的图，也不要求 `answerability.ready=true`；交互式解读可以按下方「交互式下钻」查询底层数据并 compose 新的下钻图。
 - HBI 请求成功后直接返回最终 `SUCCEEDED` JSON；定位不完整、资源无权访问或查询失败时，按错误事实返回最小澄清或失败语义，不得猜测图表内容。
-- 该图表所属数据包也在 scope 内：需要更深入的分析时，可用 `hbi chatbi context --app <chart 的 dataAppId> --dataset <datasetId>` 读取上下文，再执行 `hbi data-model query` 或 `hbi chatbi query`；不要重复生成当前可见图表，也不要访问数据包之外的数据集。补查月度、同比等比较时，必须按 `SKILL.md` 的过滤条件绑定方式把当前已核实的非时间筛选条件显式绑定到新查询（例如按 `view.filters` 中的大区值添加同样的字段条件）；无法等价映射到数据包字段时，只保留主卡片结论并说明比较范围限制，不能用全部大区的数据解释当前筛选后的指标。
+- 该图表所属数据包也在 scope 内：需要更深入的分析时，可用 `hbi chatbi context --app <chart 的 dataAppId> --dataset <datasetId>` 读取上下文，再执行 `hbi data-model query` 或 `hbi chatbi query`；不要重复生成当前可见图表，也不要访问当前只读 scope 之外的数据包或数据集。补查月度、同比等比较时，必须按 `SKILL.md` 的过滤条件绑定方式把当前已核实的非时间筛选条件显式绑定到新查询（例如按 `view.filters` 中的大区值添加同样的字段条件）；无法等价映射到数据包字段时，只保留主卡片结论并说明比较范围限制，不能用全部大区的数据解释当前筛选后的指标。
+
+## 交互式下钻
+
+- 当 `clientContext.surface=subscription_interpretation`（邮件推送附加的仪表盘解读）时保持纯文本：只按保存的图表和指导查询，最终用 `answer` 输出文本、`blocks` 为空，不运行 compose 生成新图。
+- 其他交互式图表解读中，如果 `dashboard.options.interpretation` / `chartInterpretation` 明确要求当前图表未展示的维度或指标，或主图结果出现需要另一维度解释的显著差异/异常，应在同一只读权限范围内继续探查该图表/仪表盘背后的数据包数据集或指标主题域，并可 compose 不同的下钻图；不要重建当前可见图表，不要做无差别的全维度枚举（通常选一个最有业务意义的维度或对比）。
+- 普通数据包图表：用图表的 `dataAppId` / `datasetId`（来自 `element chart show` 或 `dashboard-context`）读取 `hbi chatbi context --app <dataAppId> --dataset <datasetId> --output json`；同数据包内需要关联数据集时再读取对应 context，不访问当前只读 scope 之外的数据包或数据集。按 `SKILL.md` 复用原指标口径与绑定，把当前已核实的筛选条件显式绑定到新查询（例如 `view.filters` / `filterState` 中可等价映射的 `大区` 条件），执行有界 `hbi data-model query ... --evidence --output json`，通过后 `hbi chatbi compose --app <dataAppId> --dataset <datasetId> ... --diagnostics` 生成下钻图。
+- 指标主题域图表（图表 `measureSubjectId` 非空，或 `clientContext.resources` 含 `type=subject` 的 source）：用 `hbi chatbi context --subject <measureSubjectId> --query "<指标短语>" --output json` 核对主题域实际允许的指标 key 与可分析维度，再用 `hbi chatbi query --subject <measureSubjectId> --measure ... --by ...` 与 `hbi chatbi compose --subject <measureSubjectId> ...` 按相同指标口径和适用筛选补查；不要用数据包路径猜测主题域指标。`POLICY_DENIED` / 403 是终态，说明当前范围或权限限制，不换路径重试。
+- 补查查询无法等价保留当前筛选时，只保留主图结论并说明比较范围限制，不能用全量数据解释当前筛选后的指标。生成下钻图时最终 JSON 使用 `blocks` 按阅读顺序排列文本块与图表块（`chartRef` 用 compose receipt 的唯一 `views[].id`，重复时用图表标题），`answer` 留空；仅查询不生成新图时按文本回答。

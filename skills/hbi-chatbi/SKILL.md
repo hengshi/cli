@@ -1,6 +1,6 @@
 ---
 name: hbi-chatbi
-description: "Sandbox ChatBI 分析技能。凡是问数/取数/要图表（包括在仪表盘里就某个数字提问、问趋势/对比/排行），都必须走 hbi chatbi context → query → compose；答案即使已能从仪表盘直接读出，用户仍期望图表，也要 compose 出图。"
+description: "Sandbox ChatBI 分析技能。标准数据集/应用问数直接遵循服务器注入的 compact main path，不预读 SKILL.md 或 references；只有问题需要 compact main path 未覆盖的分支规则（仪表盘/当前图表解读、主题域、scope/候选澄清、份额/环比等专用方法、错误恢复或复杂输出契约/单位）时，才按需读取本 SKILL.md 及对应 reference。凡是问数/取数/要图表（包括在仪表盘里就某个数字提问、问趋势/对比/排行），都必须走 hbi chatbi context → query → compose；答案即使已能从仪表盘直接读出，用户仍期望图表，也要 compose 出图。"
 metadata:
   requires:
     bins: ["hbi"]
@@ -30,6 +30,7 @@ metadata:
 - **失败判定**：`hbi` 失败会返回非零退出码；不要把 hbi 放进 `| head` / `| jq` 后再判断成功，管道只保留最后一条命令的退出码，前面的失败会被掩盖成 `exitCode=0`。见 [error-recovery.md](references/error-recovery.md) 的「命令执行与失败判定」。
 - **ready 即收尾**：最后一次 compose 返回 `ready=true` 且已包含 `luiChart` 后立即停止 HBI 调用并输出最终 JSON；不要继续追加检查、重排或补查。`ready=true` 但没有 `luiChart` 时，只有诊断给出具体可修正原因才允许一次针对性修正，其余按文本回答，见 本文「终态与出图策略」。
 - **未指定返回条数的单数 Top 1 必须探测并列**。`--limit 1` 单行结果和 `answerability.ready=true` 都不证明排名唯一。最终 query / compose 前按 [Top 1 指南](references/top-n-and-projection.md#单数-top-1-的唯一性必须探测) 探测并列。
+- **同源一致**：正文、合计和结果表必须对应同一份最终 compose evidence（多图各图对应各自 evidence），候选/核对值不得进入最终答案；详见 [scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离)。
 
 ## 查询命令硬规则
 
@@ -46,6 +47,7 @@ metadata:
 5. **每个指标必须是聚合表达式，或 root `metrics` 里的 `{fieldName}` 引用**；context 里带 `expression` 的字段原样复用（见「绑定核心规则」）。
 6. 用户明确指定图表类型时，compose 加 `--requested-family`（见「指定图表类型」）。
 7. **指标主题域的维度和度量必须带展示名**：`--by` / `--measure` 的 uid 是技术输出键，表格表头和图例会显示轴名。用 `--by-label UID=TEXT` / `--measure-label UID=TEXT` 写用户语言名称（见「轴展示名」）。
+8. **保留用户请求的输出契约**：按 [fixed-period-and-projection.md](references/fixed-period-and-projection.md) 保留请求列集合、顺序、轴名和单位；显示单位换算按 [display-format.md](references/display-format.md) 用 compose `--format` 的 `suffix` 和 `unit`（见「展示格式与单位」）。
 
 ## 主循环
 
@@ -54,17 +56,21 @@ metadata:
 3. **读取 context。** 用 `hbi chatbi context --app ... --dataset ...` 或 `--subject ...` 获取 authority；AUTO/MANUAL、relation 展开、主题域分页规则见 [scope-and-context.md](references/scope-and-context.md)。
 4. **绑定 literal 与字段。** 先写 literal checklist，并先区分“源参数”和普通维度。dataset scope 命中 context 声明的应用参数时，按该参数的 `querySourceUsage` 判定当前查询源是否消费它：`consumed` 用 `--param` 绑定；`not-consumed` 时还要检查已授权且实际选中的指标/字段保存表达式是否引用该参数（`{{%<参数名>}}`），引用时同样用 `--param`，只有数据集定义和所选表达式都不引用才按普通维度用 `--where`；`unknown` 或旧服务端没有该字段时说明限制或澄清。subject scope 不做这一步三态判定：普通维度按已授权维度用 `--where`，只有 subject context 能确认参数定义和取值时才用 `--param`。→ 本文「绑定核心规则」；命名 literal 与特殊口径读 [binding-and-hql.md](references/binding-and-hql.md)
 5. **查询并 compose。** 按下文「查询与 compose」选择管道或落盘方式。查询成功但零行时，按 [空结果与动态参数](references/error-recovery.md#空结果与动态参数) 核对参数范围或澄清，停止换分组或换参数值试探。默认出图。
-6. **选择输出。** 先写 typed intent，再复制成 `--select` / `--order`；时间是否入图按问题类型决定。→ 本文「输出与投影」
-7. **收尾。** `ready=true` 后停止并回答；失败按 [error-recovery.md](references/error-recovery.md) 修正；仍无法安全回答时按「澄清」小节批量结构化澄清。
+6. **选择输出。** 先写 typed intent，再复制成 `--select` / `--order`；时间是否入图按问题类型决定，保留全部查询分组，并保留用户请求的列名、顺序和单位。→ 本文「输出与投影」
+7. **收尾。** `ready=true` 后停止并回答；正文数值、合计按 [scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离) 引用对应结果表的最终 evidence；失败按 [error-recovery.md](references/error-recovery.md) 修正；仍无法安全回答时按「澄清」小节批量结构化澄清。
 
 ## 绑定核心规则
 
 - 语义优先级：用户明确约束 > dataset `chatDesc` 与 field/metric description > 已保存 expression、类型、用途、relation facts > 名称词法猜测。`chatWeight` 不裁决字段含义。
 - 当 context 命中的 field/metric 有非空 `expression` 时，必须把该保存表达式原样作为最终 query 的 `--expr` 值（只为命令参数做必要的 shell quoting）；不要用 `fieldReference`、`fieldName` 或 `{fieldName}` 重建表达式。保存表达式承载了聚合、窗口、比例和其他派生语义，降级为原始字段会让文字答案、evidence 和图表轴互相矛盾。例外：root `metrics` 中的数据集指标可以直接写 `{fieldName}` 引用，语义与展开保存表达式相同，compose 会按数据集核对并用指标名作轴名；这个例外不适用于普通 `fields` 或 relation 字段。
 - 这条规则同样适用于 root `metrics`、普通 `fields` 中的派生指标以及 relation context 返回的带 expression 字段；只有 context 没有非空保存表达式时，才可依据 `defaultAggrType` 和其他 context facts 构造必要聚合。若无法保留命中的派生语义，应停止并返回最小澄清/失败，而不是猜测一个原始字段查询。
+- 当题目要求对两个已保存指标做加减乘除或比较（例如“期末值 - 期初值”）时，不能写 `{metricA}-{metricB}`、`sum({metricA})-sum({metricB})` 或 `calculate({metricA}-{metricB})`：根指标 `{fieldName}` 只能作为一个完整指标轴引用，`sum({metric})` 会嵌套聚合，`calculate` 包已聚合指标会触发预计算列错误。正确做法是读取两个指标在 context 里的 `expression`，各自原样展开后用运算符连接并保留原有过滤条件，例如 `diff=(sum({库存}) FILTER (WHERE {日期} = CALCULATE(max({日期})))) - (sum({库存}) FILTER (WHERE {日期} = CALCULATE(min({日期}))))`，再用 `--expr-label` 命名。
+- 时点/快照指标必须先过滤到最新/期末日期或最新报表月再聚合，禁止跨日期求和；chatDesc/字段描述中的“其中：...”/小计等交叉标记不能与主类相加，总体/趋势/排行默认排除；月度趋势有显式期间字段时优先按该字段分组；“近 N 个月/天/年”使用截至最新完整周期的 N 个完整期间，排除未结束的当前月/年（除非用户明确要求包含）。详见 [fixed-period-and-projection.md](references/fixed-period-and-projection.md) 与 [semantics-and-binding.md](references/semantics-and-binding.md)。
+- 问题同时要求按实体分布和最高/最低（“按/各/每个 X ... 是多少？哪家最高？”）时输出全部分组（`--limit 1000`），不要用单数 Top 1 压成一行；同时要总体汇总/变化和分类明细时两张图都要 compose（总体在前，明细在后）。
 - dataset root 的 `fields` 与 `metrics`、subject context 的 `candidateMeasures` 与维度分别是立即可用的 authority。MANUAL 中不能绑定的 relation 先按需 `context --relation <id> --delta` 扩展；root field 写 `{field}`，relation field 只用 `relationDetails.fieldReference`。AUTO 读取相应物理数据集 context 并使用真实物理 ID，不沿用 MANUAL relation expansion；subject 也不存在 relation expansion。
 - 主题域问题在 `candidateMeasures` 已给出目标指标和匹配维度后，必须立即发起 `hbi chatbi query --subject ...`；不要把 `measures`/顶层 `fields` 的重复投影或同名近似字段再扫一遍。`candidateMeasures[].dimensions` 是 authority，另一个投影里 `dimensions=null` 不构成继续枚举的理由。
 - 当用户指标字面量与 root field/metric 的 `fieldName` 或 `label` 精确对应时，必须使用该字段；不得把“销量”替换成“销售额”、把“订单数”替换成“GMV”等相邻业务指标。
+- 同一业务词在多个数据集/字段出现候选（例如两个数据集各有「发行份额」）时，按 [scope-and-context.md](references/scope-and-context.md) 比较并澄清或绑定单一来源，不得猜测、任取第一项或混用来源。
 - 每个用户 literal 必须独立绑定并进入最终 `--where`、`--having`、`--by`、`--param` 或请求输出。不得用行业常识改写 literal，也不得将已绑定地点自动外推到另一个组织或成员。
 - **先区分源参数，并按 `querySourceUsage` 处理（仅 dataset scope）。** 用户给产品、日期、分类等 literal 时，先对照 dataset context 声明的应用参数和它的 `querySourceUsage`：
   - `consumed`：当前数据集源（dataset SQL/视图、where 等已保存定义）实际消费该参数，按参数元数据在授权范围内解析取值并用 `--param` 绑定；外层 `where` 不会覆盖源查询的默认参数，可能仍按默认值返回零行。
@@ -82,6 +88,42 @@ metadata:
 
 使用相同 scope identity 执行 query 和 `hbi chatbi compose --diagnostics`，并原样传递 evidence。
 
+**跨数据集限制（优先）**：底层图表和仪表盘只支持同一数据模型内的数据，一张图表只能来自一个数据模型。MANUAL 模型中两个没有配置关联关系的数据集属于不同数据模型：如果用户问题需要同时使用它们（例如跨模型占比、对比、拼接成同一张图/表），不要用 `hbi chatbi combine`、`hbi data-model query --batch`、手算或文本表格把两边合并成一张结果；必须明确告知用户当前数据模型没有关联关系，需要先在数据模型中建立关联关系/数据模型后再问数；同时应对每个独立数据模型分别查询并分别 `hbi chatbi compose` 成独立图表（每个图表只展示该模型自身的数据），并说明它们属于不同数据模型、不能合并在同一张图里。每张独立图表仍必须严格遵循用户要求的列、粒度、过滤和排序（用该数据集自身字段做条件聚合即可），不要退化为原始长表明细，也不要把用户要求的合计行拆成额外图表；不要在正文或 Markdown 表格里计算或拼接跨模型合并后的占比、对比数，只说明需要先建立数据模型关联。正文中的合计与增幅按 `scope-and-context.md`「同源一致与候选值隔离」处理：合计只对可加指标（如规模、份额）按明细加总，整体增幅用同一数据模型、同一筛选范围的总变化量除以基期总量（缺基期先补查同源数据），不能把各品类增幅直接相加。AUTO 模型的跨物理数据集引用由服务端规划，按 `scope-and-context.md` 使用 `{{datasetId}}.{fieldName}`，不要把 MANUAL 的两个独立模型当成一个模型查询。
+
+`hbi chatbi combine` 仅用于同一数据模型内（所有 sources 的数据集都在 base 数据集的模型关系闭包内）的多个查询定义：`sources` 逐项给出以主表数据集为根的查询表达式（关联数据集只能写在字段表达式如 `{{<relation_dataset_id>}}.{field}` 中，不能把关系 ID 作为第二个查询根），CLI 会逐项执行查询，再把结果交给后端组合成 derived evidence；它不是读取或复用已经执行的 evidence。跨模型来源会被后端拒绝。`hbi chatbi partition-share` 同样只能基于同一数据模型/同一 base dataset 的两份 evidence。
+
+独立批量取数（不参与 combine）示例：
+
+```bash
+hbi data-model query --batch /tmp/queries.json --evidence --output json
+```
+
+同模型组合（`combine` 会逐项执行 `sources` 中的查询定义，再 pipe 给 compose）示例：
+
+```bash
+hbi chatbi combine --input /tmp/combine.json --output json \
+  | hbi chatbi compose --app <app_id> --dataset <base_dataset_id> --requested-family Table \
+      --select month --select ratio --order month --order ratio \
+      --format 'ratio={"percent":"%","decimal":2}' \
+      --diagnostics --intent-value '{"requiredOutputs":["month","ratio"]}' \
+      --input - --output json
+```
+
+`data-model query --batch` 的 spec 可为 `{"app":<app_id>,"queries":[{"id":"related","datasetId":<same_model_dataset_id>,"expr":["assets=sum({f_assets})"],"by":["month=month({d_data_date})"],"where":["..."],"sort":["month:asc"],"limit":100,"title":"..."}]}`（也接受直接数组；每项支持 `app`/`datasetId`/`hql`/`expr`/`exprLabel`/`by`/`byLabel`/`where`/`having`/`havingAny`/`sort`/`limit`/`title`/`param`）。`chatbi combine` 的 spec 包含 `sources`（每项带 `id` 和上述 query 字段）与 `combine`：
+
+```json
+{"app":<app_id>,"sources":[
+  {"id":"base","datasetId":<base_dataset_id>,"expr":["metric=sum({field})"],"by":["month=group({month})"],"limit":100,"title":"base"},
+  {"id":"related","datasetId":<base_dataset_id>,"expr":["metric=sum({{<relation_dataset_id>}}.{field})"],"by":["month=group({month})"],"limit":100,"title":"related"}],
+ "combine":{"base":"base","title":"同模型组合","joins":[{"source":"related","leftKeys":["month"],"rightKeys":["month"],"normalize":"year_month"}],
+  "columns":[{"as":"month","label":"月份","source":"base","field":"month","role":"group"},
+   {"as":"ratio","label":"占比","kind":"ratio","numerator":{"source":"related","field":"metric"},"denominator":{"source":"base","field":"metric"}}]}}
+```
+
+`combine.columns`：`role=group` 为分组列，`role=metric`（默认）为指标列；`kind=field` 支持 `source/field/scale`，`kind=ratio` 支持 `numerator`/`denominator`（同样可带 `scale`）。`combine.joins` 的 `leftKeys`/`rightKeys` 对应 base 与 join source 的输出 uid，`normalize` 可用 `none`、`string`、`year_month`（匹配 `202608`、`2026-08`、`2026-08-31`）。`combine` 输出的 derived evidence 以 base 数据集身份 compose；不要把不同数据模型的数值硬编码进 HQL 或合并进同一张图。
+
+
+
 - 不带 `--param` 的查询先启用 `pipefail`，再将 evidence 直接传给 `compose --input -`。
 - 带 `--param` 的数据集和主题域查询都先将 evidence 写入文件。查询退出码为 0 且 `result.data` 有行时，用 `compose --input <evidence>` 读取同一文件。零行时说明参数范围或澄清，执行失败时查看真实错误。命令见 [空结果与动态参数](references/error-recovery.md#空结果与动态参数)。
 
@@ -97,19 +139,22 @@ agent 依据 evidence 写业务结论，compose 生成图表 payload 与 answera
 （`hbi data-model query --app <app_id> --dataset <dataset_id> "SUM({a} * {b})" --expr-label value="<显示名>"`
 这类写法要传 `--expr-label value=...`）。
 只有两种表达式可以省略：一路收窄到单个 **root 数据集字段**（无前缀或 `{{rootDatasetId}}` 前缀）、且路径上每个函数都只有一个参数
-（`sum({field})`、`count({field})`、`avg({price})`、`countd({user_id})`、`min/max({x})` 等单参聚合），
+（`sum({field})`、`count({field})`、`avg({price})`、`distinct_count({user_id})`、`min/max({x})` 等单参聚合），
 或者直接引用 root `metrics` 指标。任何算术（`SUM({a} * {b})`）、字段间比值（`SUM({a}) / SUM({b})`）、
 条件与过滤、比较、以及多参函数包装（例如 `count(if({x} > 6000, 1, NULL))`、`round(sum({x}), 2)`）
 都回填不到字段的业务别名，必须带 `--expr-label`。
 漏传的后果是图例、表头、导出可能显示内部 uid（例如 `sales`、`revenue`）或原始字段名，用户看到的不是业务名称。
 
-单字段的算术换算也要单独命名：`max({zzc})/100000000`、`sum({amount})/10000` 这类表达式虽然只引用一个字段，
+单字段的算术派生表达式也要单独命名：`max({zzc})/100000000`、`sum({amount})/10000` 这类表达式虽然只引用一个字段，
 但顶层是算术而不是单参聚合链，CLI 回填不到业务别名，仍必须带 `--expr-label`（位置参数 HQL 用 `value`）。
+这些算术表达式用于指标本身的业务定义或已保存的派生口径，不是用户只要求显示单位换算的路径：用户问
+「最新规模，单位亿元」时仍查询原始指标（如 `max({zzc})`），轴名写 `最新规模（亿元）`，compose 配
+`{"suffix":"100000000","unit":"元"}`，不要为改显示单位改写 HQL；只有该指标定义本身包含缩放时才把缩放写进表达式。
 服务端 compose 的兜底只覆盖“只引用一个根字段（无前缀或 `{{rootDatasetId}}` 前缀）、且量纲不变”的表达式：
 值聚合（max/min/sum/avg）或字段值本身，乘除一个常数、加减常数，或只对同一字段的多个聚合做加减
 （例如 `max({x})/100000000`、`max({x})*2`、`max({x})-min({x})`）；数据集字段有业务别名时，轴和表头会用这个别名显示。
 同字段比值（`max({x})/min({x})`）、多字段表达式、窗口/期间函数和关联数据集字段（`{{其他数据集}}.{field}`）都没有兜底。兜底名只是字段本身的业务别名，不等于用户当轮的业务口径
-（例如用户问「最新规模，单位亿元」时，兜底名可能只是「总资产」）。名称要写成用户语言 + 结果单位，
+（例如表达式本身是缩放后的派生指标，兜底名可能只是「总资产」）。名称要写成用户语言 + 结果单位，
 例如 `--expr-label value="最新规模（亿元）"` 或 `--expr-label <uid>="最新规模（亿元）"`。
 CLI 对未命名且 CLI 无法回填业务别名的派生输出会向 stderr 打印 warning，提示补 `--expr-label`；出现该 warning 时不要忽略。
 
@@ -145,6 +190,8 @@ compose 用 `--format UID=<flat formatter JSON>` 给对应输出列设置展示�
   所以单位文本要和界面语言一致；客户场景通常是中文界面。
 - 用户要求的单位同时要写进轴名，表头和图例才带单位：
   query 用 `--expr-label revenue="净流入金额（亿元）"`，compose 用同一个 uid 配 formatter。
+- 请求列名、单位、亿份换算示例、不得改标「发行份额原值」、只写 `decimal` 不换算和
+  重复缩放边界见 [display-format.md](references/display-format.md#注意)。
 - 原始值已经是百分比数值（15.32 而不是 0.1532）时不要再套 `percent`。
 - 正文里的百分比数值必须带 `%`，即使表头或轴名已有 `(%)` 或单位也不能省略：已按 `percent`
   乘过 100 的值（如 `2.50%`）直接写 `2.50%`，不要再乘 100；原始值为 `0.025` 的比例按同一
@@ -156,9 +203,11 @@ compose 用 `--format UID=<flat formatter JSON>` 给对应输出列设置展示�
   列名或 `--expr-label` 表达比例、份额、变化幅度或通常以百分比计量的比率，原始值通常是
   0–1 的比例，增长率可为负或大于 1）默认给该列
   `--format 'UID={"percent":"%","decimal":2}'`，让表格与正文使用同一百分比口径。正文按同一
-  evidence 换算，不改变 raw 值、分母或区间。非百分比比值不适用，包括客单价、单价、单位成本、
-  人均等金额/数量比值，以及汇率、市盈率等通常不以百分比计量的比值（即使名称含“率”）；
-  原始值已是百分数（15.32）时不套 `percent`；dataset 字段/指标直引保留其已配置格式。
+  evidence 换算，不改变 raw 值、分母或区间。以份/亿份/股计量的数量型份额指标不套 `percent`
+  （见 [display-format.md](references/display-format.md#派生比率的默认百分比)）；非百分比比值
+  不适用，包括客单价、单价、单位成本、人均等金额/数量比值，以及汇率、市盈率等通常不以百分比
+  计量的比值（即使名称含“率”）；原始值已是百分数（15.32）时不套 `percent`；dataset 字段/指标
+  直引保留其已配置格式。
   用户只指定小数位、千分位或附加单位文本时，将这些要求合入默认 formatter，保留 `percent`。
   用户明确要求按小数、不用百分比或指定其他数值口径时，按指定口径展示。细则见
   [派生比率的默认百分比](references/display-format.md#派生比率的默认百分比)。
@@ -203,7 +252,7 @@ hbi chatbi query --subject <measure_subject_id> \
 ```
 
 `--expr`（以及位置参数 HQL）里的每一个指标要么是聚合表达式，例如 `sum({零售额})`、
-`countd({vip_id})`、`sum({零售额})/sum({零售牌价额})`，要么是对 root dataset 指标的直接引用：
+`distinct_count({vip_id})`、`sum({零售额})/sum({零售牌价额})`，要么是对 root dataset 指标的直接引用：
 context `metrics` 里的 `fieldName` 写成 `{c0}`。后者由 compose 按数据集核对，只有数据集确实定义了
 该指标才接受，图表轴名取指标名；它与原样展开保存表达式等价，不要再给它套 `sum(...)`
 （指标本身已是聚合，嵌套会在服务端报错）。其他度量字段的裸引用（`{折扣段}`、`{a}/{b}`、
@@ -250,10 +299,12 @@ HQL 表达式；不要自己把 uid 拼进手写字段表达式。多个 `--havi
 多个 `--having-any` 组内是 OR，两组之间是 AND。flat OR 默认用
 `--having-any`；单条 `--having` 里的 `OR` 只留给 `--having-any`
 表达不了的嵌套混合布尔。
-列表成员优先写 HQL 数组形式 `in ['A', 'B']` / `notin ['A', 'B']`；
-不要生成 SQL 风格的 `IN ('A', 'B')`。如果当前方言拒绝列表形式，改用显式
-`or` 条件。计数优先使用 context 中已知字段的 `COUNT({field})`（例如
-`COUNT({订单号})`），后端不接受 `COUNT(*)`。
+列表成员优先写 HQL 数组形式 `in ['A', 'B']` / `not in ['A', 'B']`；
+不要生成 SQL 风格的 `IN ('A', 'B')`，也不要写成 `notin`。如果当前方言拒绝列表形式，
+改用显式 `or` 条件。去重计数使用 `distinct_count({field})`，不要写 `COUNTD`、
+`COUNT_DISTINCT` 或 SQL `COUNT(DISTINCT ...)`。空值判断使用 `isnull({field})` /
+`isnotnull({field})`，不要写 SQL 风格的 `IS NULL` / `IS NOT NULL`。计数优先使用
+context 中已知字段的 `COUNT({field})`（例如 `COUNT({订单号})`），后端不接受 `COUNT(*)`。
 每个 `--expr`、`--by`、`--where` 和 `--having` 值都作为一个完整的 shell
 参数引用；不要把多个 `--by` 维度逗号拼接，也不要让未引用的括号、引号或
 关系字段前缀经过 `/bin/bash -lc` 重新解析。
@@ -294,7 +345,14 @@ HQL 表达式；不要自己把 uid 拼进手写字段表达式。多个 `--havi
 
 ### 正文合计必须与明细对账
 
-正文表格里的合计 / 总计必须来自同一份 evidence 的明细加总，或来自同一 scope 的单独查询；不得脱离明细凭空写数或估算。按明细加总时使用 evidence 的原始精度，不要先四舍五入再相加。对账必须在最后一次 compose 前完成；不要等 `ready` 后再补查。合计与明细对不上时，先重跑同一 scope 的 query 或核对明细范围；仍对不上就保留已证实的明细和答卡，并说明合计未核实，不能把两个不一致的数都写进正文。合计行要标明它覆盖的分类范围和期间。
+正文数值、正文表格、合计和比例与结果表的一致性见
+[scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离)。正文表格里的合计 /
+总计按该规则只对可加指标（规模、份额、金额、数量等）从同一份 evidence 的明细加总；增幅、
+占比、比例、均值等不可加指标不能累加，整体增幅必须用同一数据模型、同一筛选范围的总变化量
+除以基期总量（缺基期总量先补查同源数据）。不得脱离明细凭空写数或估算；按明细加总时使用
+evidence 的原始精度，不要先四舍五入再相加。合计与明细对不上时，先重跑同一 scope 的 query 或
+核对明细范围；仍对不上就保留已证实的明细和答卡，并说明合计未核实，不能把两个不一致的数都写进
+正文。合计行要标明它覆盖的分类范围和期间。
 
 ### 终态列顺序
 
@@ -334,8 +392,8 @@ HQL 表达式；不要自己把 uid 拼进手写字段表达式。多个 `--havi
 
 ## 解读分支
 
-- `clientContext.resources` 有 `role=selected` 的 chart，且用户要求解读当前图表：→ [interpret-chart.md](references/interpret-chart.md)。不要再 `data-model query | compose` 生成重复图表。
-- runtime manifest 有 `selectedDashboard`，且用户要求解读当前仪表盘：→ [interpret-dashboard.md](references/interpret-dashboard.md)。
+- `clientContext.resources` 有 `role=selected` 的 chart，且用户要求解读当前图表：→ [interpret-chart.md](references/interpret-chart.md)。不要重复当前可见图表；交互式解读可按该分支下钻底层数据包/主题域并 compose 新的下钻图；`subscription_interpretation` 保持纯文本。
+- runtime manifest 有 `selectedDashboard`，且用户要求解读当前仪表盘：→ [interpret-dashboard.md](references/interpret-dashboard.md)。交互式解读可按该分支对底层数据包/主题域下钻并 compose 新的下钻图；`subscription_interpretation` 保持纯文本。
 
 ## 按问题读取 profile
 
@@ -355,7 +413,7 @@ HQL 表达式；不要自己把 uid 拼进手写字段表达式。多个 `--havi
 交互模式下不要用纯文本追问，改为在最终 JSON 里一次性给出结构化澄清：
 
 ```json
-{"status":"NEEDS_CLARIFICATION","answer":"一句话说明要确认什么","clarification":{"questions":[
+{"status":"NEEDS_CLARIFICATION","answer":"一句话说明要确认什么","blocks":[],"clarification":{"questions":[
   {"slot":"metric","question":"看哪个指标？",
    "options":[{"id":"retail_amount","label":"零售额"},{"id":"retail_volume","label":"零售量"}]},
   {"slot":"dimension","question":"按哪个维度拆分？",
@@ -371,26 +429,35 @@ HQL 表达式；不要自己把 uid 拼进手写字段表达式。多个 `--havi
 
 宿主会带着这些答案重跑同一 prompt；非交互模式不要发起交互澄清，按「最终消息」的纯文本契约返回。
 
-正常回答（`status=SUCCEEDED`）时也必须带 `"clarification":{"questions":[]}`，输出结构固定为
-`{"status","answer","clarification"}` 三个字段。
+正常回答（`status=SUCCEEDED`）时也必须带 `"clarification":{"questions":[]}`，最终 JSON 使用
+`{"status","answer","blocks","clarification"}` 字段：没有图表时把结论写在 `answer` 并让 `blocks` 为空数组；
+有 compose 图表或需要分段排版时，用 `blocks` 按阅读顺序返回文本块与图表块，`answer` 留空。文本块为
+`{"type":"text","text":"Markdown 文本","chartRef":""}`，图表块为
+`{"type":"chart","text":"","chartRef":"<compose receipt 中的 views[].id>"}`；多张图的 view id 重复（例如都为 `primary`）时填对应图表标题 `charts[].title`；
+不要重复同一张图表，也不要写 `<hidden>` 等前端旧标记。
 
 ## 最终消息
 
 最终消息只能是以下两种 JSON 之一：
 
 ```json
-{"status":"SUCCEEDED","answer":"基于最终 evidence 的业务结论"}
+{"status":"SUCCEEDED","answer":"","blocks":[
+  {"type":"text","text":"基于最终 evidence 的业务结论","chartRef":""},
+  {"type":"chart","text":"","chartRef":"<compose receipt 中的 views[].id 或图表标题>"}
+],"clarification":{"questions":[]}}
 ```
 
-交互模式的澄清必须带上「澄清」小节里的 `clarification` 对象。只有非交互模式才使用下面这种纯文本澄清：
+交互模式的澄清必须带上「澄清」小节里的 `clarification` 对象，`blocks` 给空数组。只有非交互模式才使用下面这种纯文本澄清：
 
 ```json
-{"status":"NEEDS_CLARIFICATION","answer":"一个最小、面向用户的澄清问题"}
+{"status":"NEEDS_CLARIFICATION","answer":"一个最小、面向用户的澄清问题","blocks":[],"clarification":{"questions":[]}}
 ```
 
-- compose 已生成包含明细行的 `luiChart` 时，图表是完整明细的交付面：`answer` 只说明分析范围、口径和少量关键结论，不逐行复述。
+- compose 已生成包含明细行的 `luiChart` 时，图表是完整明细的交付面：`blocks` 的 text 块或 `answer` 只说明分析范围、口径和少量关键结论，不逐行复述；图块按阅读顺序放在对应结论前后。
+- 最终回答的应用/数据集名称、同名词段差异说明、同源数值和多图 evidence 规则见
+  [scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离)；`answer` 中的明细、合计和百分比等数值必须与对应 compose 结果表同源、同一显示口径。
 - 对未指定条数的单数 Top 1，探测确认后才可以断言排名唯一。缺少探测证据时，说明并列尚未核实。发现并列时按 [Top 1 指南](references/top-n-and-projection.md#单数-top-1-的唯一性必须探测) 枚举并标注。仅要求按数量展示的排行按返回范围作答，单行展示无法证明唯一。声称结果完整前，按查询硬规则检查返回范围。
-- `answer` 中的百分比数值必须带 `%`，表头或轴名已有 `(%)`/单位也不能省略单元格的 `%`。
+- `answer` 或 `blocks[].text` 中的百分比数值必须带 `%`，表头或轴名已有 `(%)`/单位也不能省略单元格的 `%`。
   已按 `percent` 乘过 100 的值（如 `2.50%`）只补 `%`，不再换算或再乘 100；原始值为
   `0.025` 的比例按同一 evidence 换算后写 `2.50%`。用户明确要求按小数展示时不加 `%`。
 - 内部 CLI/HQL/权限错误只在 loop 内修复，不回显给用户。

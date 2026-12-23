@@ -1,6 +1,6 @@
 # Top N and projection
 
-When the user only asks for a bounded ranking, order by the ranking metric and use `--limit N` in one final query. This includes “前 1 名” and “只显示第 1 名”. Add a secondary sort when ties need a stable order. Skip tie probes and enumeration and pipe the evidence directly into compose. If the user also asks whether a rank is tied, check that rank before compose and respect the chart's requested row count. Include tied members in the chart when the user asks to see them.
+When the user only asks for a bounded ranking, order by the ranking metric and use `--limit N` in one final query. This includes “前 1 名” and “只显示第 1 名”. For ordered rankings add a secondary sort on the entity label/name ascending so ties are deterministic. Skip tie probes and enumeration and pipe the evidence directly into compose. If the user also asks whether a rank is tied, check that rank before compose and respect the chart's requested row count. Include tied members in the chart when the user asks to see them.
 
 ```bash
 set -o pipefail
@@ -18,7 +18,9 @@ hbi data-model query --app <app_id> --dataset <dataset_id> \
 
 `--limit N` without `--sort` only truncates. Do not expose technical IDs. If the user requests business attributes plus a ranking metric, put requested attributes first and the ranking metric last. When there are additional requested metrics that are not the ranking metric, project them before the ranking metric. For example, “订单数最高的酒店，列出城市、商圈、GMV” orders columns as hotel → city → business district → GMV → order_count. Use `--select` as a whitelist and `--order` to cover every selected uid; repeat each flag rather than comma-joining values. For a threshold list, the threshold metric remains a requested output: “销量大于 1,800,000 的月份” projects both `month` and `sales`, not only `month`.
 
-未指定返回条数的“哪个 … 最高 / 最低 / 最快 / 最慢”是单数 Top 1，按排名指标降序或升序查询。先探测，在确认唯一后用 `--limit 1` 展示。单行结果本身不是唯一性证据。
+未指定返回条数的“哪个 … 最高 / 最低 / 最快 / 最慢”是单数 Top 1，按排名指标降序或升序查询。先探测，在确认唯一后用 `--limit 1` 展示。单行结果本身不是唯一性证据。复数“哪几家 / 哪些 … 最多 / 最高”要求按排名指标列出全部分组（`--limit 1000`，降序），不是只保留并列第一，也不要按并列值截成 `--limit 3`；分组本身很少时直接列出全部分组。“排名靠前和靠后 / 前后几名”必须同时包含两端（数据量小时直接 `--limit 1000` 返回全量排序，数据量大时分别取 Top N 与 Bottom N）。
+
+但如果问题同时要求按实体分布（“按/各/每个 X 统计 … 是多少？哪家/哪个最高/最低？”），完整分布才是请求结果：输出所有分组并按排名指标排序，使用 `--limit 1000`，不要压成 `--limit 1`；在回答里指出最高/最低项即可。只有问题单纯问“哪个/哪家/哪只最高/最低/第一”且没有要求按实体展开时，才走上面的单数 Top 1 流程。问题同时要一个总体汇总/变化和一份分类/实体明细，或同时要 Top N 排名和哪些实体变化最快时，按提问顺序分别 compose 两张图（总体 KPI/Top N 在前，明细/变化排名在后），Top N 图只投影实体列和排名指标。
 
 ### 单数 Top 1 的唯一性必须探测
 
