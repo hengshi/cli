@@ -1,5 +1,9 @@
 # 展示格式（formatter）
 
+## context 中的 `displayFormat`
+
+字段或指标在 context 条目里可能带可选的 `displayFormat`：它只反映用户手动保存过、且后端持久化的展示格式（如 `unit`、`suffix`、`percent`、`decimal`、`thousands`、`dateFormat` 等白名单键）。后端不保存前端默认格式：没有 `displayFormat` 只表示该字段没有资源级显式配置，仍由前端默认规则展示，不代表“没有单位/无格式”。用户未要求改变格式时不要传 `--format` 覆盖；需要换算或改格式时，先参考 `displayFormat` 里的已有单位/缩放（`suffix`/`unit`）再写显式 formatter。
+
 `hbi chatbi compose --format UID=<json>` 的 value 是**轴级 flat formatter**，与图表轴
 `options.axes[].formatter` 完全同构。它是扁平对象，不是资源级的 typed map；不要写成
 `{"number": {...}}` 这种 wrapper。

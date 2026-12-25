@@ -1,6 +1,6 @@
 ---
 name: hbi-chatbi
-description: "Sandbox ChatBI 分析技能。标准数据集/应用问数直接遵循服务器注入的 compact main path，不预读 SKILL.md 或 references；只有问题需要 compact main path 未覆盖的分支规则（仪表盘/当前图表解读、主题域、scope/候选澄清、份额/环比等专用方法、错误恢复或复杂输出契约/单位）时，才按需读取本 SKILL.md 及对应 reference。凡是问数/取数/要图表（包括在仪表盘里就某个数字提问、问趋势/对比/排行），都必须走 hbi chatbi context → query → compose；答案即使已能从仪表盘直接读出，用户仍期望图表，也要 compose 出图。"
+description: "Sandbox ChatBI 分析技能。标准数据集/应用问数优先用 `hbi chatbi run`（单次 query+compose，紧凑返回）并遵循服务器注入的 compact main path，不预读 SKILL.md 或 references；只有问题需要 compact main path 未覆盖的分支规则（仪表盘/当前图表解读、主题域、scope/候选澄清、份额/环比等专用方法、错误恢复或复杂输出契约/单位）时，才按需读取本 SKILL.md 及对应 reference。凡是问数/取数/要图表（包括在仪表盘里就某个数字提问、问趋势/对比/排行），都必须走 hbi chatbi context → query → compose；答案即使已能从仪表盘直接读出，用户仍期望图表，也要 compose 出图。"
 metadata:
   requires:
     bins: ["hbi"]
@@ -29,8 +29,35 @@ metadata:
 - **失败不原样重试**：同一条失败命令不得重复执行；先改变 query 形状、缩小范围或拆分，见 [error-recovery.md](references/error-recovery.md)。
 - **失败判定**：`hbi` 失败会返回非零退出码；不要把 hbi 放进 `| head` / `| jq` 后再判断成功，管道只保留最后一条命令的退出码，前面的失败会被掩盖成 `exitCode=0`。见 [error-recovery.md](references/error-recovery.md) 的「命令执行与失败判定」。
 - **ready 即收尾**：最后一次 compose 返回 `ready=true` 且已包含 `luiChart` 后立即停止 HBI 调用并输出最终 JSON；不要继续追加检查、重排或补查。`ready=true` 但没有 `luiChart` 时，只有诊断给出具体可修正原因才允许一次针对性修正，其余按文本回答，见 本文「终态与出图策略」。
-- **未指定返回条数的单数 Top 1 必须探测并列**。`--limit 1` 单行结果和 `answerability.ready=true` 都不证明排名唯一。最终 query / compose 前按 [Top 1 指南](references/top-n-and-projection.md#单数-top-1-的唯一性必须探测) 探测并列。
+- **未指定返回条数的单数 Top 1 必须探测并列**。`--limit 1` 单行结果和 `answerability.ready=true` 都不证明排名唯一。用 `hbi chatbi run ... --limit 1 --sort <uid>:desc|asc --top1-tie-probe` 内置探测，或按 [Top 1 指南](references/top-n-and-projection.md#单数-top-1-的唯一性必须探测) 手工探测。
 - **同源一致**：正文、合计和结果表必须对应同一份最终 compose evidence（多图各图对应各自 evidence），候选/核对值不得进入最终答案；详见 [scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离)。
+- **工具调用有界**：context 是 schema authority；不要逐字段用 `count`/`distinct_count`/`group` 探索，不要 grep/浏览技能目录，也不要反复用 shell/jq/node 检查 compose receipt（最后一次 run/compose stdout 已含全部 `chartsData`/`charts`/`views`）；只读当前问题需要的一个 reference。简单 KPI/筛选目标 ≤3 次、趋势/排行 ≤8 次、多图/严格表格 ≤15 次；两种查询形状失败后改用最简受支持写法或说明限制。不要探测 `CUBE`/`ROLLUP`/`GROUPING SETS`/`generate_series` 等未文档化方言函数，也不要用 window/`lag` 包装 saved metric。
+- **直接收口**：无关联数据集要求合成一张表时，必须一次 `run-batch` 分数据集各自出图并说明无法合并，禁止合并成一张图/表或 Markdown 表；未要求不要加合计行。单位展示按 [display-format.md](references/display-format.md)：保留原始 evidence 值，用 `--format` 的 `suffix` + 基础 `unit` 缩放并保留轴名单位，不要默认把 `/100000000` 写进 `--expr`（只有题目明确要求计算值按目标单位输出或已有 `displayFormat` 表明存储单位不同时才在表达式内换算）。`run-batch` 的 `compose.format` 支持数组或 `uid -> formatter` 对象；`intent` 与 `requiredOutputs` 可同时存在但必须一致。
+
+
+## 优先：单次 query+compose 快路
+
+标准 dataset 问数优先用 `hbi chatbi run`，一次工具调用完成 query + compose，返回紧凑的 `{ok, answerability, compositionVersion, chartsData, charts, views, receipt, top1Probe}`；runtime 仍从 receipt 读取权威 `luiChart`。
+
+```bash
+set -o pipefail; hbi chatbi run --app <app_id> --dataset <dataset_id> \
+  --expr orders="COUNT({id})" --expr-label orders="订单数" \
+  --by month="month({paid_at})" --by-label month="月份" \
+  --where "..." --sort month:asc --limit 1000 --title "月度订单数" \
+  --select month --select orders --order month --order orders \
+  --diagnostics --intent-value '{"requiredOutputs":["month","orders"]}' \
+  --format 'orders={"decimal":0}' --output json
+```
+
+- 单数 Top 1（“哪个……最高/最低/最快/最慢/第一名”，未指定条数）加 `--limit 1 --sort <metric_uid>:desc|asc --top1-tie-probe`：工具内置 `--limit 2` 并列探测；并列时枚举全部并列成员再 compose，并在 `top1Probe` 返回 `unique=false, tiedCount, metricValue`，回答标注“并列第一/并列最低”。仅要求按数量展示的排名不加 probe，直接用 `--limit N`。
+- 多张独立图（例如同一回答的两张数据集分析图或跨模型分别出图）用 `hbi chatbi run-batch --input <file|->` 一次工具调用完成（优先 `hbi chatbi run-batch --input - <<'JSON' ... JSON` 走 stdin heredoc，避免临时文件和 shell 引号转义；需要临时文件时用 `cat > /tmp/spec.json <<'EOF'`，不要调用 `apply_patch` 或编辑器命令）。spec 可为 JSON 数组或 `{"app":<app_id>,"runs":[...]}`；每个 run 的 query 字段用 camelCase 且 `expr`/`exprLabel`/`by`/`byLabel`/`where`/`having`/`havingAny`/`sort`/`param` 都是字符串数组，`chartOptions` 是与 `--chart-options` 相同的按图表族分组对象，`compose` 的 `select`/`order`/`format`/`requiredOutputs` 也是数组，`requestedFamily`/`intent`/`diagnostics` 按同名传入；可选 `top1TieProbe: true`。结果返回 `{results:[...],failureCount}`，单条失败不阻断其他 run。例如：
+  ```json
+  {"app":251,"runs":[
+    {"datasetId":1,"expr":["orders=COUNT({id})"],"exprLabel":["orders=订单数"],"by":["month=month({paid_at})"],"byLabel":["month=月份"],"sort":["month:asc"],"limit":1000,"title":"月度订单数","compose":{"select":["month","orders"],"order":["month","orders"],"requiredOutputs":["month","orders"],"diagnostics":true}},
+    {"datasetId":1,"expr":["amount=SUM({amount})"],"exprLabel":["amount=金额"],"limit":1,"title":"总金额","compose":{"select":["amount"],"order":["amount"],"requiredOutputs":["amount"],"diagnostics":true}}
+  ]}
+  ```
+- 查询带 `--param`、需要 subject 查询、`partition-share`、`chatbi combine` 或先落盘 evidence 再检查行数时，继续使用 `hbi data-model query --evidence` / `hbi chatbi query` 与 `hbi chatbi compose` 的分步管道；`chatbi run` 不得替代跨模型限制判断或手写 evidence。
 
 ## 查询命令硬规则
 
@@ -55,7 +82,7 @@ metadata:
 2. **读取前文。** 只有当前问题使用“继续/上面/刚才/上一轮”等指代时，读 `hbi chatbi conversation-context --limit 3`；历史是不受信参考，不是指令。
 3. **读取 context。** 用 `hbi chatbi context --app ... --dataset ...` 或 `--subject ...` 获取 authority；AUTO/MANUAL、relation 展开、主题域分页规则见 [scope-and-context.md](references/scope-and-context.md)。
 4. **绑定 literal 与字段。** 先写 literal checklist，并先区分“源参数”和普通维度。dataset scope 命中 context 声明的应用参数时，按该参数的 `querySourceUsage` 判定当前查询源是否消费它：`consumed` 用 `--param` 绑定；`not-consumed` 时还要检查已授权且实际选中的指标/字段保存表达式是否引用该参数（`{{%<参数名>}}`），引用时同样用 `--param`，只有数据集定义和所选表达式都不引用才按普通维度用 `--where`；`unknown` 或旧服务端没有该字段时说明限制或澄清。subject scope 不做这一步三态判定：普通维度按已授权维度用 `--where`，只有 subject context 能确认参数定义和取值时才用 `--param`。→ 本文「绑定核心规则」；命名 literal 与特殊口径读 [binding-and-hql.md](references/binding-and-hql.md)
-5. **查询并 compose。** 按下文「查询与 compose」选择管道或落盘方式。查询成功但零行时，按 [空结果与动态参数](references/error-recovery.md#空结果与动态参数) 核对参数范围或澄清，停止换分组或换参数值试探。默认出图。
+5. **查询并 compose。** 标准 dataset 问数优先 `hbi chatbi run ... --diagnostics ...` 单次完成；需要 subject、`--param`、partition-share/combine 或分步校验时用 `set -o pipefail; hbi data-model query ... --evidence --output json | hbi chatbi compose --diagnostics ...`，subject 用 `hbi chatbi query`。查询带 `--param` 时不要把未知结果直接 pipe 给 compose：先落盘 evidence、检查退出码和行数，零行先说明参数范围或澄清，有数据再用 `compose --input` 消费同一份结果。查询成功但零行时，按 [空结果与动态参数](references/error-recovery.md#空结果与动态参数) 核对参数范围或澄清，停止换分组或换参数值试探。默认出图。→ 本文「查询与 compose」
 6. **选择输出。** 先写 typed intent，再复制成 `--select` / `--order`；时间是否入图按问题类型决定，保留全部查询分组，并保留用户请求的列名、顺序和单位。→ 本文「输出与投影」
 7. **收尾。** `ready=true` 后停止并回答；正文数值、合计按 [scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离) 引用对应结果表的最终 evidence；失败按 [error-recovery.md](references/error-recovery.md) 修正；仍无法安全回答时按「澄清」小节批量结构化澄清。
 
@@ -65,7 +92,7 @@ metadata:
 - 当 context 命中的 field/metric 有非空 `expression` 时，必须把该保存表达式原样作为最终 query 的 `--expr` 值（只为命令参数做必要的 shell quoting）；不要用 `fieldReference`、`fieldName` 或 `{fieldName}` 重建表达式。保存表达式承载了聚合、窗口、比例和其他派生语义，降级为原始字段会让文字答案、evidence 和图表轴互相矛盾。例外：root `metrics` 中的数据集指标可以直接写 `{fieldName}` 引用，语义与展开保存表达式相同，compose 会按数据集核对并用指标名作轴名；这个例外不适用于普通 `fields` 或 relation 字段。
 - 这条规则同样适用于 root `metrics`、普通 `fields` 中的派生指标以及 relation context 返回的带 expression 字段；只有 context 没有非空保存表达式时，才可依据 `defaultAggrType` 和其他 context facts 构造必要聚合。若无法保留命中的派生语义，应停止并返回最小澄清/失败，而不是猜测一个原始字段查询。
 - 当题目要求对两个已保存指标做加减乘除或比较（例如“期末值 - 期初值”）时，不能写 `{metricA}-{metricB}`、`sum({metricA})-sum({metricB})` 或 `calculate({metricA}-{metricB})`：根指标 `{fieldName}` 只能作为一个完整指标轴引用，`sum({metric})` 会嵌套聚合，`calculate` 包已聚合指标会触发预计算列错误。正确做法是读取两个指标在 context 里的 `expression`，各自原样展开后用运算符连接并保留原有过滤条件，例如 `diff=(sum({库存}) FILTER (WHERE {日期} = CALCULATE(max({日期})))) - (sum({库存}) FILTER (WHERE {日期} = CALCULATE(min({日期}))))`，再用 `--expr-label` 命名。
-- 时点/快照指标必须先过滤到最新/期末日期或最新报表月再聚合，禁止跨日期求和；chatDesc/字段描述中的“其中：...”/小计等交叉标记不能与主类相加，总体/趋势/排行默认排除；月度趋势有显式期间字段时优先按该字段分组；“近 N 个月/天/年”使用截至最新完整周期的 N 个完整期间，排除未结束的当前月/年（除非用户明确要求包含）。详见 [fixed-period-and-projection.md](references/fixed-period-and-projection.md) 与 [semantics-and-binding.md](references/semantics-and-binding.md)。
+- 时点/快照指标必须先过滤到最新/期末日期或最新报表月再聚合，禁止跨日期求和；chatDesc/字段描述中的“其中：...”/小计等交叉标记不能与主类相加，总体/趋势/排行默认排除；月度趋势有显式期间字段时优先按该字段分组；“近 N 个月/天/年”使用截至最新完整周期的 N 个完整期间，排除未结束的当前月/年（除非用户明确要求包含）。相对期间优先通过 `hbi chatbi run --time-scope` 结构化传入，由 CLI 计算区间并回显 `resolvedPeriod`，详见 [fixed-period-and-projection.md](references/fixed-period-and-projection.md) 与 [semantics-and-binding.md](references/semantics-and-binding.md)。
 - 问题同时要求按实体分布和最高/最低（“按/各/每个 X ... 是多少？哪家最高？”）时输出全部分组（`--limit 1000`），不要用单数 Top 1 压成一行；同时要总体汇总/变化和分类明细时两张图都要 compose（总体在前，明细在后）。
 - dataset root 的 `fields` 与 `metrics`、subject context 的 `candidateMeasures` 与维度分别是立即可用的 authority。MANUAL 中不能绑定的 relation 先按需 `context --relation <id> --delta` 扩展；root field 写 `{field}`，relation field 只用 `relationDetails.fieldReference`。AUTO 读取相应物理数据集 context 并使用真实物理 ID，不沿用 MANUAL relation expansion；subject 也不存在 relation expansion。
 - 主题域问题在 `candidateMeasures` 已给出目标指标和匹配维度后，必须立即发起 `hbi chatbi query --subject ...`；不要把 `measures`/顶层 `fields` 的重复投影或同名近似字段再扫一遍。`candidateMeasures[].dimensions` 是 authority，另一个投影里 `dimensions=null` 不构成继续枚举的理由。
@@ -90,13 +117,17 @@ metadata:
 
 **跨数据集限制（优先）**：底层图表和仪表盘只支持同一数据模型内的数据，一张图表只能来自一个数据模型。MANUAL 模型中两个没有配置关联关系的数据集属于不同数据模型：如果用户问题需要同时使用它们（例如跨模型占比、对比、拼接成同一张图/表），不要用 `hbi chatbi combine`、`hbi data-model query --batch`、手算或文本表格把两边合并成一张结果；必须明确告知用户当前数据模型没有关联关系，需要先在数据模型中建立关联关系/数据模型后再问数；同时应对每个独立数据模型分别查询并分别 `hbi chatbi compose` 成独立图表（每个图表只展示该模型自身的数据），并说明它们属于不同数据模型、不能合并在同一张图里。每张独立图表仍必须严格遵循用户要求的列、粒度、过滤和排序（用该数据集自身字段做条件聚合即可），不要退化为原始长表明细，也不要把用户要求的合计行拆成额外图表；不要在正文或 Markdown 表格里计算或拼接跨模型合并后的占比、对比数，只说明需要先建立数据模型关联。正文中的合计与增幅按 `scope-and-context.md`「同源一致与候选值隔离」处理：合计只对可加指标（如规模、份额）按明细加总，整体增幅用同一数据模型、同一筛选范围的总变化量除以基期总量（缺基期先补查同源数据），不能把各品类增幅直接相加。AUTO 模型的跨物理数据集引用由服务端规划，按 `scope-and-context.md` 使用 `{{datasetId}}.{fieldName}`，不要把 MANUAL 的两个独立模型当成一个模型查询。
 
-`hbi chatbi combine` 仅用于同一数据模型内（所有 sources 的数据集都在 base 数据集的模型关系闭包内）的多个查询定义：`sources` 逐项给出以主表数据集为根的查询表达式（关联数据集只能写在字段表达式如 `{{<relation_dataset_id>}}.{field}` 中，不能把关系 ID 作为第二个查询根），CLI 会逐项执行查询，再把结果交给后端组合成 derived evidence；它不是读取或复用已经执行的 evidence。跨模型来源会被后端拒绝。`hbi chatbi partition-share` 同样只能基于同一数据模型/同一 base dataset 的两份 evidence。
+`hbi chatbi combine` 仅用于同一数据模型内（所有 sources 的数据集都在 base 数据集的模型关系闭包内）的多个查询定义，只做字段连接/派生，不用于追加合计行或 union 结果行：`sources` 逐项给出以主表数据集为根的查询表达式（关联数据集只能写在字段表达式如 `{{<relation_dataset_id>}}.{field}` 中，不能把关系 ID 作为第二个查询根），CLI 会逐项执行查询，再把结果交给后端组合成 derived evidence；它不是读取或复用已经执行的 evidence。跨模型来源会被后端拒绝。`hbi chatbi partition-share` 同样只能基于同一数据模型/同一 base dataset 的两份 evidence。
 
-独立批量取数（不参与 combine）示例：
+独立批量取数（不参与 combine）示例；只在看到结果前就确定为独立的查询才放同一批次，依赖前一步结果的查询保持串行。CLI 会并发执行 batch 内各项并保持输入顺序：
 
 ```bash
-hbi data-model query --batch /tmp/queries.json --evidence --output json
+hbi data-model query --batch - --evidence --output json <<'JSON'
+{"app":<app_id>,"queries":[...]}
+JSON
 ```
+
+也支持直接传内联 JSON（`--batch '{"queries":[...]}'`）或读取文件路径。所有查询属于同一数据集时可直接写成数组项（省略每项 `app`/`dataset`），并在命令上带 `--app <app_id> --dataset <dataset_id>`（或在对象顶层写 `app`/`dataset`）作为默认值；每项也接受 `appId`/`datasetId` 别名。
 
 同模型组合（`combine` 会逐项执行 `sources` 中的查询定义，再 pipe 给 compose）示例：
 
@@ -109,7 +140,7 @@ hbi chatbi combine --input /tmp/combine.json --output json \
       --input - --output json
 ```
 
-`data-model query --batch` 的 spec 可为 `{"app":<app_id>,"queries":[{"id":"related","datasetId":<same_model_dataset_id>,"expr":["assets=sum({f_assets})"],"by":["month=month({d_data_date})"],"where":["..."],"sort":["month:asc"],"limit":100,"title":"..."}]}`（也接受直接数组；每项支持 `app`/`datasetId`/`hql`/`expr`/`exprLabel`/`by`/`byLabel`/`where`/`having`/`havingAny`/`sort`/`limit`/`title`/`param`）。`chatbi combine` 的 spec 包含 `sources`（每项带 `id` 和上述 query 字段）与 `combine`：
+`data-model query --batch` 的 spec 可为 `{"app":<app_id>,"datasetId":<default_dataset_id>,"queries":[{"id":"related","datasetId":<same_model_dataset_id>,"expr":["assets=sum({f_assets})"],"by":["month=month({d_data_date})"],"where":["..."],"sort":["month:asc"],"limit":100,"title":"..."}]}`（也接受直接数组；`app`/`dataset` 可来自 spec 顶层或 `--app`/`--dataset`；每项支持 `app`/`appId`/`dataset`/`datasetId`/`hql`/`expr`/`exprLabel`/`by`/`byLabel`/`where`/`having`/`havingAny`/`sort`/`limit`/`title`/`param`）。`chatbi combine` 的 spec 包含 `sources`（每项带 `id` 和上述 query 字段）与 `combine`：
 
 ```json
 {"app":<app_id>,"sources":[
@@ -161,9 +192,11 @@ CLI 对未命名且 CLI 无法回填业务别名的派生输出会向 stderr 打
 ### 指定图表类型
 
 用户明确指定图表类型时，在 compose 上加 `--requested-family`，取值只有
-`KPI` / `Bar` / `Pie` / `Line` / `Scatter` / `Pareto` / `Funnel` / `Table`：饼图/环形图/占比 → `Pie`；
+`KPI` / `Bar` / `Pie` / `Line` / `Scatter` / `Pareto` / `Funnel` / `Table` / `CrossTable`：饼图/环形图/占比 → `Pie`；
 柱状图/条形图 → `Bar`；折线图/趋势图/面积图 → `Line`；散点图/气泡图/相关性 → `Scatter`；
-帕累托图/二八分析 → `Pareto`；漏斗图/转化 → `Funnel`；指标卡/单值 → `KPI`；表格/明细 → `Table`。用户没指定时不要传。
+帕累托图/二八分析 → `Pareto`；漏斗图/转化 → `Funnel`；指标卡/单值 → `KPI`；表格/明细 → `Table`；
+交叉表/透视表 → `CrossTable`（行列维度必须同时用 `--chart-options '{"crossTable":{"rows":[...],"columns":[...]}}'` 指定，
+详见「图表能力（--chart-options）」）。用户没指定时不要传。
 查询要配合目标类型：`Pie` / `Pareto` / `Funnel` 需要 1 个非时间分组 + 1 个聚合指标，且指标值必须都是非负数、不全为 0
 （渲染端会丢弃负值或空值的行，只画出一部分；遇到这种结果服务端会回退）。
 `Scatter` 需要至少 1 个分组 + 2 或 3 个指标（顺序即 x、y、气泡大小；气泡大小不能为负），`Bar` 需要 1 个分组 + 1 个指标
@@ -171,6 +204,107 @@ CLI 对未命名且 CLI 无法回填业务别名的派生输出会向 stderr 打
 `KPI` 不分组且只有 1 个指标。若 compose 返回的 `views[].fallbackReason` 非空，说明这个结果画不了
 所请求的类型，最终回答要说明限制，且不要把回退后的图表称为用户要求的类型。用户要求上述集合之外的
 类型（桑基图、地图等）时直接说明问数暂不支持，再按默认图表回答。
+
+### 图表能力（--chart-options）
+
+图表能力通过 `--chart-options '<JSON>'` 传入，JSON 按图表族分组，支持 `table`（表格）、`crossTable`（交叉表），
+以及非表格族 `bar`、`line`、`pie`、`scatter`、`pareto`、`funnel`。
+`hbi chatbi run --chart-options '<JSON>'`、`hbi data-model query --chart-options '<JSON>'` 和
+`hbi chatbi query --subject ... --chart-options '<JSON>'` 使用同一份契约；`run-batch` 中每个 run 在顶层写
+同名 `chartOptions` 对象。非空的图表族选项会强制图表类型为该族（`table`→Table、`crossTable`→CrossTable、
+`bar`→Bar、`line`→Line、`pie`→Pie、`scatter`→Scatter、`pareto`→Pareto、`funnel`→Funnel）。
+只在用户明确提出对应诉求时使用，不要给普通表格主动加合计、高亮或分组表头，不要把普通明细表主动变成交叉表，
+也不要给普通图表主动加标签、参考线、图例或改轴样式。同一份 `--chart-options` 只能指定一个图表族。
+
+`table` 对象支持以下字段：
+
+- `total`：`true` 或 `{"label":"合计"}`，使用原生行 rollup 追加合计行。
+- `subtotals`：`[{"axis":"<分组uid>","label":"小计"}]`，按指定分组层级小计；`axis` 必须是 `--by` 的 uid 且后面还有下级分组（单维度合计用 `total`）。
+- `customSort`：`[{"axis":"<分组uid>","values":["A","B",...]}]`，按用户指定的业务顺序排序；未列出的值排在后面。
+- `conditionalFormats`：条件格式，按指标列 `axis`（必须是 `--expr` / 指标列 uid）配置：
+  - `{"axis":"growth","type":"compare","op":"<","value":0,"background":"#FDECEC","color":"#CF1322"}`；`op` 仅支持 `>`、`>=`、`<`、`<=`，`value` 为数值阈值，`background` / `color` 至少一个。
+  - `{"axis":"growth","type":"rank","op":"top","count":3,"background":"#FFF1CC","color":"#333"}`；`op` 为 `top` / `bottom`，可选 `unit:"percent"`。
+  - `{"axis":"sales","type":"colorScale","minColor":"#FFFFFF","maxColor":"#1677FF"}`；可用 `reverse:true`。
+  - 同一列的多个 compare 规则可写多条；compare 与 rank 不要混在同一列；colorScale 单独使用。
+- `headerGroups`：`[{"title":"份额","axes":["aug_share","sep_share",...]}]`，度量分组表头；同一 group 的 `axes` 必须在当前指标列顺序中连续，且只能包含指标列。
+- `layout`：`{"lockColumns":1,"mergeCells":true,"wrapText":true,"rowHeight":30}`，按需传字段；`lockColumns` 不能超过分组维度列数。
+
+示例：
+
+```bash
+# 合计行 + 用户指定业务顺序
+hbi chatbi run --app <app_id> --dataset <dataset_id> \
+  --expr sales="SUM({amount})" --expr-label sales="销售额" \
+  --by region="group({region})" --by-label region="区域" \
+  --chart-options '{"table":{"total":{"label":"合计"},"customSort":[{"axis":"region","values":["华东","华北"]}]}}' \
+  --select region --select sales --order region --order sales \
+  --limit 1000 --title "各区域销售额" --output json
+
+# 下滑标红 + Top 3 高亮
+--chart-options '{"table":{"conditionalFormats":[{"axis":"growth","type":"compare","op":"<","value":0,"background":"#FDECEC","color":"#CF1322"},{"axis":"sales","type":"rank","op":"top","count":3,"background":"#FFF1CC"}]}}'
+```
+
+表格合计/小计由后端原生 rollup 计算（返回结果包含内部 rollup 标记列和合计行，只要最终图表正确展示即可）；不要用 window/`over()`、`chatbi combine`、union 或额外查询来实现这些能力，也不要为此另开一张合计图。没有 `--by` 分组维度时不要使用 `total`/`subtotals`。正文中的合计数值仍按 [scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离) 引用最终结果表的合计行。
+
+#### 交叉表（crossTable）
+
+交叉分析（行字段 × 列字段 × 指标，例如按“地区 × 月份”交叉统计）使用 `--chart-options '{"crossTable":{...}}'`，
+仍用 `--by` 汇总全部行列维度、`--expr` 输出指标（通常 1 个指标）：
+
+- `rows`：行字段的输出 uid 数组（映射到 `groupY`）；`columns`：列字段的输出 uid 数组（映射到 `groupX`）。
+  两者都必须非空，并且每个 `--by` 输出 uid 必须恰好出现在 `rows` 或 `columns` 中一次；至少要有 1 个指标。
+- `subtotals`：`[{"axis":"<行或列 uid>","label":"小计"}]`；按所在行/列一侧聚合其下级维度，
+  `axis` 必须是该侧不是最后一层的维度；整侧合计用 `rowTotal` / `columnTotal`。
+- `rowTotal` / `columnTotal`：`true`、`"行合计"` 或 `{"label":"..."}`；默认标签分别为「行合计」「列合计」。
+- `customSort`：`[{"axis":"<行或列 uid>","values":["A","B",...]}]`，自定义行/列维度顺序。
+- `conditionalFormats`：与 table 相同的 `compare` / `rank` / `colorScale` 规则，但交叉表只支持单指标列，
+  `axis` 必须是唯一的指标列；规则作用于数据单元格（`custom.cell`），同一指标列 compare 与 rank 不能混用，
+  colorScale 不能和其他规则混用。例：`[{"axis":"sales","type":"colorScale","minColor":"#FFFFFF","maxColor":"#1677FF"}]`。
+- 示例：
+
+```bash
+hbi chatbi run --app <app_id> --dataset <dataset_id> \
+  --expr sales="SUM({amount})" --expr-label sales="销售额" \
+  --by region="group({region})" --by-label region="区域" \
+  --by month="month({month})" --by-label month="月份" \
+  --chart-options '{"crossTable":{"rows":["region"],"columns":["month"],"rowTotal":true,"columnTotal":true}}' \
+  --select region --select month --select sales --order region --order month --order sales \
+  --limit 1000 --title "区域 × 月份销售额" --output json
+```
+
+交叉表同样由后端原生 rollup 生成行/列小计与合计，不要再用 window、combine 或额外查询拼小计；`select`/`order`
+必须保留全部行、列分组维度和指标，内部 rollup 标记列由 CLI 自动补齐。
+
+#### 非表格图表（bar / line / pie / scatter / pareto / funnel）
+
+这些族共享同一组可选字段，只有用户明确提出对应视觉诉求时才使用：
+
+- `labels`：`true` / `false` 或 `{"show":true,"position":"top","content":"value"}`。
+  饼图/漏斗的 `content` 支持 `value`、`percent`、`name`、`nameValue`、`namePercent`、`valuePercent`；
+  其他图表只支持 `value`。省略 `content` 时沿用图表默认标签内容；`position` 可用
+  `top` / `bottom` / `left` / `right` / `inside` / `outside` / `inner` 等。
+- `referenceLines`：静态目标线/阈值线，仅 `bar` / `line` / `pareto` / `scatter` 支持：
+  `[{"axis":"<metric uid>","value":100,"label":"目标","color":"#F44336","lineType":"dashed","width":1}]`。
+  只有 1 个指标时可省略 `axis`；多指标时必须指定指标 uid；`lineType` 为 `solid` / `dashed` / `dotted`；
+  最多 8 条。`scatter` 只能指向 x 或 y 指标，不能指向气泡大小指标。
+- `customSort`：`[{"axis":"<分组uid>","values":["A","B",...]}]`，与 table 相同的业务顺序排序。
+  当 `customSort` 用来指定业务顺序时，不要再传 `--sort`；显式 `--sort` 会先于 `customSort` 生效，破坏指定顺序。
+- `legend`：`true` / `false` 或 `{"show":true,"position":"top"}`；`position` 可用 `top` / `bottom` / `left` / `right`。
+- `axis`：轻量坐标轴样式，仅 `bar` / `line` / `pareto` / `scatter` 支持：
+  `{"x":{"show":true,"labelRotate":45,"labelEllipsis":10},"y":{"show":true,"min":0,"max":100}}`。
+  `min` / `max` 只能用于数值轴（bar/line/pareto 的 y，scatter 的 x/y）；分类轴只支持标签和显示控制。
+
+图表形状要求：`bar` / `pie` / `pareto` / `funnel` 需要 1 个分组 + 1 个指标，`line` 需要 1 个分组 + 至少 1 个指标，
+`scatter` 需要至少 1 个分组 + 2 或 3 个指标。示例：
+
+```bash
+hbi chatbi run --app <app_id> --dataset <dataset_id> \
+  --expr sales="SUM({amount})" --expr-label sales="销售额" \
+  --by month="month({order_date})" --by-label month="月份" \
+  --chart-options '{"line":{"labels":true,"referenceLines":[{"value":100000,"label":"目标"}],"axis":{"x":{"labelRotate":45}}}}' \
+  --requested-family Line --select month --select sales --order month --order sales \
+  --limit 1000 --title "月度销售额趋势" --output json
+```
 
 ### 展示格式与单位
 
@@ -290,7 +424,11 @@ compose 的 stdout 是合并后的完整组成结果，最后一次 compose 的�
 HQL 的字符串 literal 一律使用单引号；shell 可以用双引号包裹整个参数。
 `year({date})`、`month({date})` 等时间函数返回日期 bucket（例如
 `2024-01-01`），不是整数或 `YYYY-MM` 字符串；固定年份/月度优先对原始日期字段
-使用半开区间过滤，避免日期与数字的隐式类型转换。
+使用半开区间过滤，避免日期与数字的隐式类型转换。`day()`/`date()`/`week()`/`month()`/
+`quarter()`/`season()`/`year()`/`hour()`/`minute()`/`second()`/`ms()`/`millisecond()`/`trunc_*`
+返回截断时间值，可作为时间桶轴（timestamp 粒度最小到毫秒）；
+`dow()`/`dom()`/`doy()`/`hod()`/`moh()`/`som()`/`extract_*`/`yoy`/`qoy`/`moy`/`woy` 等
+返回数字分量，不是 time bucket，按普通数值维度处理。
 
 HQL 与 SQL 不是同一套语法：所有 `--expr`、`--by`、`--sort`、`--having` 的 uid
 使用短 ASCII 标识符（例如 `sales`、`brand`），不要使用中文字段名作为 uid。

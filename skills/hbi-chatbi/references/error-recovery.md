@@ -6,6 +6,16 @@
 - 失败后不得静默更换应用或数据集；需要换 scope 时按 [scope-and-context.md](scope-and-context.md) 的澄清规则处理。
 - 先读 CLI 的真实错误文本（`error.message`、`error.errorCode`、`exitCode`），不要根据现象猜原因。
 - 内部错误只在 loop 内修复，不作为最终回答内容；最终回答只描述业务结论和必要的失败语义。
+- 保持工具调用有界：简单 KPI/筛选目标 ≤3 次，趋势/排行 ≤8 次，多图/严格表格 ≤15 次；同一问题两种查询形状失败或到达预算后，改用最简单受支持写法或说明限制，不继续试探。
+- context 是 schema authority；不要用连续 `count` / `distinct_count` / `group` 查询逐字段摸字段或取值。不要 grep/浏览技能目录，不要反复用 shell/jq/node 检查 compose receipt；最后一次 run/compose stdout 已包含 `chartsData` / `charts` / `views`。只在问题确实需要未覆盖分支时读 1 个对应 reference。
+- 需要为 `run-batch --input` 或其它命令创建临时 JSON/文件时，优先用 `hbi chatbi run-batch --input - <<'JSON' ... JSON` 直接走 stdin heredoc，或 `cat > /tmp/spec.json <<'EOF'`，不要依赖临时文件；不要调用 `apply_patch` 或编辑器命令（沙箱未提供，会直接失败）。
+- 不探测未在技能中出现的方言函数/技巧（`CUBE`、`ROLLUP`、`GROUPING SETS`、`generate_series` 等），也不要用 `window` / `over ()` / `lag` 造合计或改写 saved metric（同粒度占比的 `sum({x}) / sum(sum({x})) over ()` 属于正常占比公式）；需要表格合计/小计行时，用 `--chart-options` 的 `table.total` / `table.subtotals` 原生 rollup；不要用 `chatbi combine` / union / 窗口函数拼合计行，也不要拆成额外图表。
+- 占比/份额优先按当前筛选范围的分子/分母字段计算（如 `sum(x) / sum(sum(x)) over ()`），不要直接投影可能已四舍五入的预计算占比字段；分母为 0 的增长率/占比返回 `NULL` 而不是 0。
+- `hbi chatbi combine` 只做同一数据模型内多 source 的字段连接/派生，不用于追加合计行或 union 结果行。不要读取或 grep `/usr/local/bin/hbi` 二进制、不要用 node/strings 提取二进制字符串，也不要反复 fuzz 子命令校验错误来猜 JSON schema；只用文档示例或 `--help`。不要读取技能目录下的 `evals/` 或其他内部评测文件来找用法。
+- 跨数据模型被要求合成一张表时：最多一次 `run` / `run-batch` 分别出各数据集的独立表，只投影该数据集真实拥有的列；每张独立表仍要给出该表自身的合计（用 `chart-options.table.total` / `chart-options.table.subtotals` 原生合计；若该表无法内联合计，再在正文明确写出该表的合计数值、单位和表名）；只把跨数据集的差异列/合并合计说明为无法计算；不要调用 `combine`、不要读技能文档找 workaround、不要用窗口函数拼合计。
+- 无关联数据集被要求合成一张表时，必须按数据集分别出图（一次 `run-batch`）并说明无法合并，不再尝试 join/combine/手工拼表；禁止输出合并图表或 Markdown 表。未明确要求不要加合计行。
+- 单位展示先遵循 `display-format.md`：保留原始 evidence 值，用 `--format` 的 `suffix` + 基础 `unit` 缩放并保留轴名单位；只有题目明确要求计算值按目标单位输出，或 context `displayFormat` 表明存储单位与目标单位不同时，才在聚合表达式内换算，且不要重复缩放。
+- `run-batch` 的 `compose.format` 接受数组或 `uid -> formatter` 对象；`compose.intent` 与 `compose.requiredOutputs` 可同时设置但必须一致（最好只设一个）。
 
 ## 命令执行与失败判定
 

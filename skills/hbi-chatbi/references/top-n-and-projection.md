@@ -24,6 +24,8 @@ hbi data-model query --app <app_id> --dataset <dataset_id> \
 
 ### 单数 Top 1 的唯一性必须探测
 
+优先使用内置探测：`hbi chatbi run --app <appId> --dataset <datasetId> --expr ... --by ... --sort <metric_uid>:desc|asc --limit 1 --top1-tie-probe ...`。该命令并发执行最终一行和两行探测；发现并列时枚举全部并列成员并改用并列行数 compose，在返回的 `top1Probe` 中给出 `unique=false`、`tiedCount`、`metricValue`，正文按并列第一/并列最低标注。手工探测流程仍适用于 subject 查询、需要 `--having` 或工具无法覆盖的复杂派生比较指标。
+
 `--limit 1` 只展示第一行。次级排序（例如 `--sort emp:asc`）仅用于稳定同值成员的顺序。`limitSource=explicit` 和 `answerability.ready=true` 只说明查询上限的来源和证据是否可用于 compose。排名唯一性取决于探测返回的指标值。
 
 未指定返回条数的单数 Top 1，必须先探测并列，再执行最终 query / compose。按探测证据判断是否唯一。
