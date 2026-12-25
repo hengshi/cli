@@ -11,7 +11,7 @@ metadata:
 
 ## 什么时候必须用本技能
 
-- 用户在**仪表盘/应用里问数**：即使问题看起来能直接读页面上的数字回答，也要走本技能（`hbi chatbi dashboard-context` 先看盘面，再 `context` → `query` → `compose`），因为用户预期是图表。操作（authoring）模式下同样先问数：用户常用自然语言把图问出来再添加到仪表盘，不要因为会话在操作模式就跳过问数。问数不需要逐个 `hbi element chart show`：从 `dashboard-context` 里挑相关图表——普通图表用 `dataAppId` / `datasetId` 走 `hbi chatbi context --app <dataAppId> --dataset <datasetId>`；指标主题域图表（`measureSubjectId` 非空且 `dataAppId` / `datasetId` 为空）优先用 `charts[].axes[]` 里已绑定的指标和维度，绑定缺失时用 `hbi chatbi context --subject <measureSubjectId> --query "<指标短语>"`，再 `query` → `compose`。只有确实要读某个已保存图表、或需要完整 options 时才用 `hbi element chart show <chart_id> --dashboard <dashboard_id> --app <dashboard_app_id> --output json`（图表 ID 是位置参数，没有 `--element` / `--chart` 选项），完整流程读 [interpret-dashboard.md](references/interpret-dashboard.md)
+- 用户在**仪表盘/应用里问数**：即使问题看起来能直接读页面上的数字回答，也要走本技能（`hbi chatbi dashboard-context` 先看盘面，再 `context` → `query` → `compose`），因为用户预期是图表。操作（authoring）模式下同样先问数：用户常用自然语言把图问出来再添加到仪表盘，不要因为会话在操作模式就跳过问数。问数不需要逐个 `hbi element chart show`：从 `dashboard-context` 里挑相关图表——普通图表用 `dataAppId` / `datasetId` 走 `hbi chatbi context --app <dataAppId> --dataset <datasetId>`；指标主题域图表（`measureSubjectId` 非空且 `dataAppId` / `datasetId` 为空）优先用 `charts[].axes[]` 里已绑定的指标和维度，绑定缺失时用 `hbi chatbi context --subject <measureSubjectId> --query "<指标短语>"`，再 `query` → `compose`。只有确实要读某个已保存图表、或需要完整 options 时才用 `hbi element chart show <chart_id> --dashboard <dashboard_id> --app <dashboard_app_id> --output json`（图表 ID 是位置参数，没有 `--element` / `--chart` 选项）。整盘解读优先用一次 `hbi element chart query --charts <id1>,<id2>,... --dashboard <dashboard_id> --app <dashboard_app_id> --compact --output json` 批量取回相关保存图表的配置摘要（含轴 `formatter` 与实际生效的 `appliedFilters`）和数据，并检查逐图 `error`；完整流程读 [interpret-dashboard.md](references/interpret-dashboard.md)
 - 任何需要出图（趋势、对比、排行、分组、单一汇总指标）的问数请求
 - 指标主题域查询与证据获取
 
@@ -127,7 +127,7 @@ hbi chatbi combine --input /tmp/combine.json --output json \
 - 不带 `--param` 的查询先启用 `pipefail`，再将 evidence 直接传给 `compose --input -`。
 - 带 `--param` 的数据集和主题域查询都先将 evidence 写入文件。查询退出码为 0 且 `result.data` 有行时，用 `compose --input <evidence>` 读取同一文件。零行时说明参数范围或澄清，执行失败时查看真实错误。命令见 [空结果与动态参数](references/error-recovery.md#空结果与动态参数)。
 
-`--explain` 只用于 data-model query 的编译调试，和 `--evidence`、`--validate`、`--capability` 互斥。
+`--explain` 只用于 data-model query 的编译调试，和 `--evidence`、`--validate`、`--capability` 互斥。`data-model query --compact` 只输出 `data` 与精简 `schema`（`fieldName` / `label`），用于不需要 `--evidence` 的核验/探查查询；不能与 `--evidence` 同用。compose 使用 `--summary` 输出紧凑的 `answerability` 与 `luiChart.views` / `charts` / `chartsData`，完整结果仍由 runtime receipt 保留。
 agent 依据 evidence 写业务结论，compose 生成图表 payload 与 answerability 诊断。
 
 派生/复合的自定义计算（`previous` / `previous_growth` / `previous_growth_rate`，以及下面的算术、条件、多参函数包装）
@@ -229,7 +229,7 @@ hbi data-model query --app <app_id> --dataset <dataset_id> \
   | hbi chatbi compose --app <app_id> --dataset <dataset_id> \
       --select revenue --order revenue \
       --diagnostics --intent-value '{"requiredOutputs":["revenue"]}' \
-      --input - --output json
+      --summary --input - --output json
 
 hbi data-model query --app <app_id> --dataset <dataset_id> \
   --expr inflow="SUM({net_inflow})" --expr-label inflow="净流入金额（亿元）" \
@@ -239,7 +239,7 @@ hbi data-model query --app <app_id> --dataset <dataset_id> \
       --select customer_type --select inflow --order customer_type --order inflow \
       --format 'inflow={"suffix":"100000000","unit":"元","thousands":false,"decimal":2}' \
       --diagnostics --intent-value '{"requiredOutputs":["customer_type","inflow"]}' \
-      --input - --output json
+      --summary --input - --output json
 
 hbi chatbi query --subject <measure_subject_id> \
   --measure revenue=<measure_id_or_field_name> --measure-label revenue="营业收入" \
@@ -248,7 +248,7 @@ hbi chatbi query --subject <measure_subject_id> \
   | hbi chatbi compose --subject <measure_subject_id> \
       --select month --select revenue --order month --order revenue \
       --diagnostics --intent-value '{"requiredOutputs":["month","revenue"]}' \
-      --input - --output json
+      --summary --input - --output json
 ```
 
 `--expr`（以及位置参数 HQL）里的每一个指标要么是聚合表达式，例如 `sum({零售额})`、
@@ -392,7 +392,7 @@ evidence 的原始精度，不要先四舍五入再相加。合计与明细对�
 
 ## 解读分支
 
-- `clientContext.resources` 有 `role=selected` 的 chart，且用户要求解读当前图表：→ [interpret-chart.md](references/interpret-chart.md)。不要重复当前可见图表；交互式解读可按该分支下钻底层数据包/主题域并 compose 新的下钻图；`subscription_interpretation` 保持纯文本。
+- `clientContext.resources` 有 `role=selected` 的 chart，且用户要求解读当前图表：→ [interpret-chart.md](references/interpret-chart.md)。单图查询用 `element chart query --compact` 获取轴摘要和实际生效的 `appliedFilters`；交互式解读可按该分支下钻底层数据包/主题域并用 `compose --summary` 生成新的下钻图；`subscription_interpretation` 保持纯文本。
 - runtime manifest 有 `selectedDashboard`，且用户要求解读当前仪表盘：→ [interpret-dashboard.md](references/interpret-dashboard.md)。交互式解读可按该分支对底层数据包/主题域下钻并 compose 新的下钻图；`subscription_interpretation` 保持纯文本。
 
 ## 按问题读取 profile
