@@ -14,7 +14,7 @@
 - `hbi chatbi combine` 只做同一数据模型内多 source 的字段连接/派生，不用于追加合计行或 union 结果行。不要读取或 grep `/usr/local/bin/hbi` 二进制、不要用 node/strings 提取二进制字符串，也不要反复 fuzz 子命令校验错误来猜 JSON schema；只用文档示例或 `--help`。不要读取技能目录下的 `evals/` 或其他内部评测文件来找用法。
 - 跨数据模型被要求合成一张表时：最多一次 `run` / `run-batch` 分别出各数据集的独立表，只投影该数据集真实拥有的列；每张独立表仍要给出该表自身的合计（用 `chart-options.table.total` / `chart-options.table.subtotals` 原生合计；若该表无法内联合计，再在正文明确写出该表的合计数值、单位和表名）；只把跨数据集的差异列/合并合计说明为无法计算；不要调用 `combine`、不要读技能文档找 workaround、不要用窗口函数拼合计。
 - 无关联数据集被要求合成一张表时，必须按数据集分别出图（一次 `run-batch`）并说明无法合并，不再尝试 join/combine/手工拼表；禁止输出合并图表或 Markdown 表。未明确要求不要加合计行。
-- 单位展示先遵循 `display-format.md`：保留原始 evidence 值，用 `--format` 的 `suffix` + 基础 `unit` 缩放并保留轴名单位；只有题目明确要求计算值按目标单位输出，或 context `displayFormat` 表明存储单位与目标单位不同时，才在聚合表达式内换算，且不要重复缩放。
+- 单位展示先遵循 `display-format.md`：保留原始 evidence 值，用 `--format` 的 `suffix` 缩放并保留轴名/表头单位；结果表保存到仪表盘后会在查看时按查看者语言解释 `suffix`，只有查看时除数不变的简单单位或固定倍率且与表头一致时才隐藏单元格量级（`showSuffix:false`、不写 `unit`，清继承值用 `unit:""`；原值已同表头单位时显式写 `suffix:""` 清除自动缩写）。`10000`/`100000000` 与 `suffix:"auto"` 不能用于可能跨语言查看的结果表隐藏量级；无法保证时自动选单位保留单元格量级和单位并去掉表头固定量级，用户指定单位则保留表头单位、正文 Markdown 表按已知倍率换算、结果表无法保证倍率时先澄清。百分比 `%` 仍逐格保留。只有题目明确要求计算值按目标单位输出，或 context `displayFormat` 表明存储单位与目标单位不同时，才在聚合表达式内换算，且不要重复缩放。
 - `run-batch` 的 `compose.format` 接受数组或 `uid -> formatter` 对象；`compose.intent` 与 `compose.requiredOutputs` 可同时设置但必须一致（最好只设一个）。
 
 ## 命令执行与失败判定

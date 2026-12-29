@@ -32,7 +32,7 @@ metadata:
 - **未指定返回条数的单数 Top 1 必须探测并列**。`--limit 1` 单行结果和 `answerability.ready=true` 都不证明排名唯一。用 `hbi chatbi run ... --limit 1 --sort <uid>:desc|asc --top1-tie-probe` 内置探测，或按 [Top 1 指南](references/top-n-and-projection.md#单数-top-1-的唯一性必须探测) 手工探测。
 - **同源一致**：正文、合计和结果表必须对应同一份最终 compose evidence（多图各图对应各自 evidence），候选/核对值不得进入最终答案；详见 [scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离)。
 - **工具调用有界**：context 是 schema authority；不要逐字段用 `count`/`distinct_count`/`group` 探索，不要 grep/浏览技能目录，也不要反复用 shell/jq/node 检查 compose receipt（最后一次 run/compose stdout 已含全部 `chartsData`/`charts`/`views`）；只读当前问题需要的一个 reference。简单 KPI/筛选目标 ≤3 次、趋势/排行 ≤8 次、多图/严格表格 ≤15 次；两种查询形状失败后改用最简受支持写法或说明限制。不要探测 `CUBE`/`ROLLUP`/`GROUPING SETS`/`generate_series` 等未文档化方言函数，也不要用 window/`lag` 包装 saved metric。
-- **直接收口**：无关联数据集要求合成一张表时，必须一次 `run-batch` 分数据集各自出图并说明无法合并，禁止合并成一张图/表或 Markdown 表；未要求不要加合计行。单位展示按 [display-format.md](references/display-format.md)：保留原始 evidence 值，用 `--format` 的 `suffix` + 基础 `unit` 缩放并保留轴名单位，不要默认把 `/100000000` 写进 `--expr`（只有题目明确要求计算值按目标单位输出或已有 `displayFormat` 表明存储单位不同时才在表达式内换算）。`run-batch` 的 `compose.format` 支持数组或 `uid -> formatter` 对象；`intent` 与 `requiredOutputs` 可同时存在但必须一致。
+- **直接收口**：无关联数据集要求合成一张表时，必须一次 `run-batch` 分数据集各自出图并说明无法合并，禁止合并成一张图/表或 Markdown 表；未要求不要加合计行。单位展示按 [display-format.md](references/display-format.md)：保留原始 evidence 值和轴名单位，只有满足该文档的表头/查看语言条件时才隐藏单元格量级（跨语言可查看的结果表需保证查看时除数不变），百分比 `%` 仍逐格保留；不要默认把 `/100000000` 写进 `--expr`（只有题目明确要求计算值按目标单位输出或已有 `displayFormat` 表明存储单位不同时才在表达式内换算）。`run-batch` 的 `compose.format` 支持数组或 `uid -> formatter` 对象；`intent` 与 `requiredOutputs` 可同时存在但必须一致。
 
 
 ## 优先：单次 query+compose 快路
@@ -74,7 +74,7 @@ set -o pipefail; hbi chatbi run --app <app_id> --dataset <dataset_id> \
 5. **每个指标必须是聚合表达式，或 root `metrics` 里的 `{fieldName}` 引用**；context 里带 `expression` 的字段原样复用（见「绑定核心规则」）。
 6. 用户明确指定图表类型时，compose 加 `--requested-family`（见「指定图表类型」）。
 7. **指标主题域的维度和度量必须带展示名**：`--by` / `--measure` 的 uid 是技术输出键，表格表头和图例会显示轴名。用 `--by-label UID=TEXT` / `--measure-label UID=TEXT` 写用户语言名称（见「轴展示名」）。
-8. **保留用户请求的输出契约**：按 [fixed-period-and-projection.md](references/fixed-period-and-projection.md) 保留请求列集合、顺序、轴名和单位；显示单位换算按 [display-format.md](references/display-format.md) 用 compose `--format` 的 `suffix` 和 `unit`（见「展示格式与单位」）。
+8. **保留用户请求的输出契约**：按 [fixed-period-and-projection.md](references/fixed-period-and-projection.md) 保留请求列集合、顺序、轴名和单位；显示单位换算按 [display-format.md](references/display-format.md) 用 compose `--format` 的 `suffix`，表头/单元格单位与查看语言规则按「展示格式与单位」处理（百分比 `%` 仍逐格保留）。
 
 ## 主循环
 
@@ -179,8 +179,9 @@ agent 依据 evidence 写业务结论，compose 生成图表 payload 与 answera
 单字段的算术派生表达式也要单独命名：`max({zzc})/100000000`、`sum({amount})/10000` 这类表达式虽然只引用一个字段，
 但顶层是算术而不是单参聚合链，CLI 回填不到业务别名，仍必须带 `--expr-label`（位置参数 HQL 用 `value`）。
 这些算术表达式用于指标本身的业务定义或已保存的派生口径，不是用户只要求显示单位换算的路径：用户问
-「最新规模，单位亿元」时仍查询原始指标（如 `max({zzc})`），轴名写 `最新规模（亿元）`，compose 配
-`{"suffix":"100000000","unit":"元"}`，不要为改显示单位改写 HQL；只有该指标定义本身包含缩放时才把缩放写进表达式。
+「最新规模，单位亿元」时仍查询原始指标（如 `max({zzc})`），轴名写 `最新规模（亿元）`；
+单位展示按「表格单位与查看语言」处理，无法保证查看时换算倍率一致时先向用户澄清，
+不要为改显示单位改写 HQL；只有该指标定义本身包含缩放时才把缩放写进表达式。
 服务端 compose 的兜底只覆盖“只引用一个根字段（无前缀或 `{{rootDatasetId}}` 前缀）、且量纲不变”的表达式：
 值聚合（max/min/sum/avg）或字段值本身，乘除一个常数、加减常数，或只对同一字段的多个聚合做加减
 （例如 `max({x})/100000000`、`max({x})*2`、`max({x})-min({x})`）；数据集字段有业务别名时，轴和表头会用这个别名显示。
@@ -316,18 +317,19 @@ compose 用 `--format UID=<flat formatter JSON>` 给对应输出列设置展示�
 不改变查询、数值或 evidence；不要为改单位去改写 HQL 或重跑查询。
 
 完整字段表、默认值、常见写法和合并规则见
-[display-format.md](references/display-format.md)，这里只记使用规则：
+[display-format.md](references/display-format.md)，这里只记使用规则。以下示例中隐藏量级（`showSuffix:false`）的写法只适用于已确认查看语言固定为中文或静态 Markdown 正文表；跨语言结果表按「表格单位与查看语言」处理：
 
-- `suffix` 负责换算，`unit` 只追加文本。写 `{"suffix":"亿元"}` 既不缩放也不显示单位；
-  中文界面下“亿元”必须写成 `{"suffix":"100000000","unit":"元"}`。
+- `suffix` 负责换算，`unit` 只追加文本且不受 `showSuffix` 控制。写 `{"suffix":"亿元"}` 既不缩放也不显示单位；
+  需要缩放时设 `showSuffix:false`，例如 `{"suffix":"100000000","showSuffix":false,"unit":""}` 只缩放并在单元格显示数值。
   `suffix` 的数值按当前界面单位体系解释：英文/德文界面会把 `100000000` 落到 Million，
   所以单位文本要和界面语言一致；客户场景通常是中文界面。
-- 用户要求的单位同时要写进轴名，表头和图例才带单位：
+- 用户要求的单位同时写进轴名/表头，表头和图例才带单位：
   query 用 `--expr-label revenue="净流入金额（亿元）"`，compose 用同一个 uid 配 formatter。
+- **表格单位与查看语言**：结果表可保存到仪表盘，查看时会按查看者的界面语言重新解释 `suffix`，不能只按生成时语言判断。只有查看时除数不变的简单单位（如 `只`）或固定倍率（如 `1000`/`1000000`/`1000000000000`、`K`/`M`）且与表头单位一致时，才可在结果表隐藏量级：不写 `unit`（清继承用 `unit:""`），缩放配 `showSuffix:false`，原值已同表头单位时显式写 `suffix:""` 清除自动缩写。`10000`/`100000000` 会被英文/德文按 Thousand/Million 解释，`suffix:"auto"` 会逐值选量级，均不能用于可能跨语言查看的结果表隐藏量级。无法保证时：自动选单位则保留单元格量级和单位、表头只写基础名称（如「金额」）去掉固定量级；用户明确指定单位则保留表头单位，正文 Markdown 表按已知倍率换算，结果表无法保证倍率时先澄清。**百分比 `%` 例外**：表头已有 `(%)` 时单元格仍逐格保留 `%`，继续用 `percent:"%"` 或百分点数据的 `unit:"%"`，不要清空。
 - 请求列名、单位、亿份换算示例、不得改标「发行份额原值」、只写 `decimal` 不换算和
   重复缩放边界见 [display-format.md](references/display-format.md#注意)。
 - 原始值已经是百分比数值（15.32 而不是 0.1532）时不要再套 `percent`。
-- 正文里的百分比数值必须带 `%`，即使表头或轴名已有 `(%)` 或单位也不能省略：已按 `percent`
+- 表格单元格和正文里的百分比数值必须带 `%`，即使表头或轴名已有 `(%)` 或单位也不能省略（百分比例外，不受去重规则影响）：已按 `percent`
   乘过 100 的值（如 `2.50%`）直接写 `2.50%`，不要再乘 100；原始值为 `0.025` 的比例按同一
   evidence 换算后写 `2.50%`。用户明确要求按小数、不用百分比时按用户口径，不加 `%`。
 - `--format` 的 uid 必须是 `--select` 保留下来的输出列；format 来自用户当轮要求或下面的
@@ -371,7 +373,7 @@ hbi data-model query --app <app_id> --dataset <dataset_id> \
   --title "各客户类型净流入" --evidence --output json \
   | hbi chatbi compose --app <app_id> --dataset <dataset_id> \
       --select customer_type --select inflow --order customer_type --order inflow \
-      --format 'inflow={"suffix":"100000000","unit":"元","thousands":false,"decimal":2}' \
+      --format 'inflow={"suffix":"100000000","showSuffix":false,"unit":"","thousands":false,"decimal":2}' \
       --diagnostics --intent-value '{"requiredOutputs":["customer_type","inflow"]}' \
       --summary --input - --output json
 
@@ -595,6 +597,7 @@ evidence 的原始精度，不要先四舍五入再相加。合计与明细对�
 - 最终回答的应用/数据集名称、同名词段差异说明、同源数值和多图 evidence 规则见
   [scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离)；`answer` 中的明细、合计和百分比等数值必须与对应 compose 结果表同源、同一显示口径。
 - 对未指定条数的单数 Top 1，探测确认后才可以断言排名唯一。缺少探测证据时，说明并列尚未核实。发现并列时按 [Top 1 指南](references/top-n-and-projection.md#单数-top-1-的唯一性必须探测) 枚举并标注。仅要求按数量展示的排行按返回范围作答，单行展示无法证明唯一。声称结果完整前，按查询硬规则检查返回范围。
+- 正文 Markdown 表：表头已带该列单位时，表体单元格只写数值、不重复单位（如 `基金份额变化(万份)` 下写 `287.61`）；表头未带单位时再在单元格写单位。正文叙述仍写单位。
 - `answer` 或 `blocks[].text` 中的百分比数值必须带 `%`，表头或轴名已有 `(%)`/单位也不能省略单元格的 `%`。
   已按 `percent` 乘过 100 的值（如 `2.50%`）只补 `%`，不再换算或再乘 100；原始值为
   `0.025` 的比例按同一 evidence 换算后写 `2.50%`。用户明确要求按小数展示时不加 `%`。
