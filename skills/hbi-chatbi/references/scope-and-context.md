@@ -120,6 +120,10 @@
    measure ID 输出 JSON 数字，其余（含非数字 `fieldName` 和超过 2^53-1 的纯数字
    `fieldName`）保留为字符串。纯数字的动态 `fieldName` 虽然看起来像 ID，也必须按 context
    给的字符串原样传入；不要把它的数值形式自行改写成别的数字。
+   主题域维度的 HQL 绑定只认 context 的 `fieldName`：`--by` / `--where` 的 `{...}` 必须使用
+   `fields[].fieldName` 或 `candidateMeasures[].dimensions[].fieldName`（常见为哈希/数字 ID），
+   不能把中文 `label` 当字段名；`--by-label` / `--measure-label` 才写展示名。示例中的
+   `{date}` 只是占位符，实际必须替换为 context 返回的 `fieldName`。
    主题域 context 每次最多返回 256 个候选指标。若 `truncated=true` 且目标指标不在
    `candidateMeasures` 中，使用用户问题里的完整业务指标短语执行
    `hbi chatbi context --subject <id> --query "<完整指标短语>" --output json`。

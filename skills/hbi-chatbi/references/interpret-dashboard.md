@@ -48,15 +48,15 @@ hbi element chart show <chart_id> --dashboard <dashboard_id> --app <dashboard_ap
   `uid` 来自 `view.filters` 项或 `dashboard-context.filters[].uid`（摘要截断时仍以完整传入的 `uid` 交给 strict 校验）；覆盖只替换值，不新增字段/数据集/filter，也不能和 `--filter-mode off` 一起使用。每个结论都要标注实际期间。无法安全应用的覆盖会让 strict 报错，此时披露而不是改用全量数据；不要为了对比期间重建已保存图表，解释性下钻按下方章节处理。
 - 整盘解读必须同时应用两级已保存指导：`dashboard.interpretation` 约束整盘分析思路，`charts[].interpretation` 约束对应图表的分析重点；二者都是指导，不是数据事实或权限依据。
 - 已保存解读思路是整盘解读的必选分析提纲，不是可选背景：存在图表级解读思路时，优先按解读思路中的步骤和问题组织报告，逐项给出证据、计算、结论、风险和后续跟踪指标；不要用“核心指标、趋势、对比和异常”的通用摘要替代它，也不要只停留在数据质量警告。
-- 未配置已保存解读思路（`dashboard.interpretation` 为空且相关图表无 `interpretation`）时，默认按行业通识解读：覆盖核心指标、趋势、期间/结构对比、异常和驱动因素；对关键差异或异常主动做有界维度/驱动拆解查询，并生成有业务意义的下钻图（`subscription_interpretation` 只做有界补查、不 compose 新图），给出原因判断、风险与后续建议。不要只做泛泛摘要，也不要无差别遍历全部维度。
+- 未配置已保存解读思路（`dashboard.interpretation` 为空且相关图表无 `interpretation`）时，默认按行业通识解读：覆盖核心指标、趋势、期间/结构对比、异常和驱动因素；对关键差异或异常主动做有界维度/驱动拆解查询，是否将结果 compose 成下钻图由你根据信息价值判断（`subscription_interpretation` 只做有界补查、不 compose 新图），给出原因判断、风险与后续建议。不要只做泛泛摘要，也不要无差别遍历全部维度。
 - 优先覆盖仪表盘的核心指标、趋势、对比和异常；图表很多时按标题、类型和解读指导选择相关图表，避免无差别重复查询；对重点图表要落实其解读思路的主线。
-- 每个结论必须来自对应 chart query 或下方补查查询的真实结果。不得读取 DOM。不要重新 compose 重建已有保存图表；交互式下钻按下方章节生成不同的图表。
+- 每个结论必须来自对应 chart query 或下方补查查询的真实结果。不得读取 DOM。不要重新 compose 重建已有保存图表；交互式下钻按下方章节由你判断是否需要生成不同的下钻图。
 - 后续追问仍绑定同一 dashboard conversation；只有用户显式依赖之前回答时才按需读取 conversation-context。
 
 ### 解读思路与下钻图表
 
-- 当已保存解读思路要求拆解、归因、趋势、期间对比、盈利质量、偿债/营运效率或风险检查，或未配置解读思路但核心指标出现需要解释的趋势、差异、异常或驱动关系，而已保存图表（尤其是 KPI 单值卡）没有给出所需维度或指标时，必须下钻：从 `dashboard-context` 取相关图表的 `dataAppId` / `datasetId`（或 `measureSubjectId`）读取 context，按保存的指标表达式和适用筛选执行 `data-model query` / `chatbi query`，再用 `hbi chatbi compose --diagnostics --summary` 生成**不同的下钻图表**。
-- 下钻图数量按解读步骤和结论需要决定：每个独立分析问题或结论对应一张有明确目的的下钻图（例如因子拆解、变化贡献、结构占比、趋势或同期对比），优先保留最能支撑核心结论的图表；不为凑数生成，不做无目的的全维度枚举，不重建已保存的 KPI 卡或重复已有图表；系统 receipt 最多保留最近 8 张，超出时按核心结论优先级取舍。每张图标题写明指标、分组和期间，沿用同一口径和可应用筛选。
+- 当已保存解读思路要求拆解、归因、趋势、期间对比、盈利质量、偿债/营运效率或风险检查，或未配置解读思路但核心指标出现需要解释的趋势、差异、异常或驱动关系，而已保存图表（尤其是 KPI 单值卡）没有给出所需维度或指标时，应下钻查询：从 `dashboard-context` 取相关图表的 `dataAppId` / `datasetId`（或 `measureSubjectId`）读取 context，按保存的指标表达式和适用筛选执行 `data-model query` / `chatbi query`。是否把查询结果 compose 成新的下钻图由你根据信息价值判断：图表能更有效支撑拆解、贡献、质量检验或风险结论时再生成，文字已足够或数据不足时可按文本回答。不要为了满足格式或凑数强行出图，也不要在有明确补充价值时一概不出图；不要重建已保存的 KPI 卡或重复已有图表。
+- 下钻图数量按实际分析需要决定，不设固定张数：有明确目的且能补充结论时再生成（例如因子拆解、变化贡献、结构占比、趋势或同期对比），优先保留最能支撑核心结论的图表；不为凑数生成，不做无目的的全维度枚举，不重建已保存的 KPI 卡或重复已有图表；系统 receipt 最多保留最近 8 张，超出时按核心结论优先级取舍。每张图标题写明指标、分组和期间，沿用同一口径和可应用筛选。
 - 下钻图按阅读顺序插入报告：生成下钻图时最终 JSON 用 `blocks` 交替放置文本与图表块（`chartRef` 用 compose receipt 的唯一 `views[].id`，重复时用图表标题），`answer` 留空；没有生成下钻图时按文本详细回答。
 - 回答要像一份完整解读报告：存在保存的解读思路时，先给核心结论，再按解读思路分节展开“证据/计算/原因/风险”，最后给后续跟踪指标或建议；未配置解读思路时，按行业通识给出核心结论、关键指标表现、趋势/结构/关联分析、异常或风险，以及后续跟踪指标或建议。数据不足以完成某项时明确说明缺口，不能静默省略；不要逐行复述原始图表明细，文字负责解释，图表负责支撑证据。
 
@@ -80,6 +80,7 @@ hbi chatbi query --subject <measureSubjectId> --measure <uid>=<key> --by <uid>=<
 hbi chatbi compose --subject <measureSubjectId> ... --diagnostics --summary
 ```
 
+- 主题域查询的 `--measure` key 与 `--by` / `--where` 里的 `{fieldName}` 必须使用 context 返回值（维度常见为哈希/数字 ID），不能把中文 `label` 当字段名；展示名只写 `--measure-label` / `--by-label`。当错误明确包含 `维度选择有误` 时，按 context 的 `fieldName` 最多修正一次；再次出现立即停止补查，用已保存图表证据完成解读并说明缺口，不继续换维度、参数或命令形状试探。不要仅凭 `error/chart-config-error` 断定维度绑定错误：同一错误码也可能是指标不存在、已下线或其他配置问题，应按具体 `debug`/错误信息处理。
 - 数据范围由 scope 的 `applications` 与 `subjects` 决定（看板图表实际读取的数据包和指标主题域，由服务端按当前用户 ACL 从看板图表推导）；scope 之外的应用、数据集和主题域仍然拒绝。
 - 同一数据集的 `chatbi context` 只需读取一次并保存到 workspace 文件，后续从文件本地筛选字段/指标；不要为了不同投影反复调用 `hbi chatbi context`。多个彼此独立的 `data-model query` 用一次 `hbi data-model query --batch <spec.json> --evidence --output json` 提交；只有依赖前一次查询结果的查询才逐次执行。不用于 compose 的探查/核验查询加 `--compact`（只输出 `data` 与精简 `schema`）；`--evidence` 要求完整 evidence，不能与 `--compact` 同用。
 - `hbi chatbi compose --summary` 只输出紧凑摘要（`answerability` 的 `ready` / `status` / `diagnostics` / `nextActions`，以及 `luiChart.views` / `charts` / `chartsData`）；receipt 仍保留完整组成结果，不需要再对 compose 输出执行 `jq .` 查看完整 options/provenance。下钻图成功后直接从摘要读取 `views[].id` 作为 `chartRef`。

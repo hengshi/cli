@@ -19,8 +19,9 @@
 
 ## 命令执行与失败判定
 
-- `hbi` 失败时会返回非零退出码，并把错误 envelope 写到 stderr。**不要把 hbi 命令放进 `| head` / `| jq` 这类管道后再判断成功**：管道只保留最后一条命令的退出码，`| head -c` 或 `| jq` 成功会把前面的失败掩盖成 `exitCode=0`。
+- `hbi` 失败时会返回非零退出码，并把错误 envelope 写到 stderr。**不要把 hbi 命令放进 `| head` / `| jq` 这类管道后再判断成功**：管道只保留最后一条命令的退出码，`| head -c` 或 `| jq` 成功会把前面的失败掩盖成 `exitCode=0`。解读下钻补查（`element chart query` 之外的 `data-model query` / `chatbi query`）只有在错误明确包含 `维度选择有误` 时才按 context 的 `fieldName` 修正一次字段绑定；同一错误再次出现立即停止补查，用已保存图表或已有查询证据完成解读并说明缺口。不要仅凭 `error/chart-config-error` 改维度：该错误码也可能是指标不存在/已下线或其他配置问题，应按具体 `debug`/错误信息处理。
 - 需要限制输出时用 CLI 自己的 `--limit` / `--select` / `--output`，不要用 `| head -c` 截断 hbi 输出。
+- 不要为了查看退出码或裁剪错误而在同一次工具调用里追加 `; echo "exit=$?"`、`head`、`wc` 或重定向后再读取：最后一条命令的退出码会覆盖 hbi 的失败，外层工具会把本轮误报为成功。直接运行 `hbi ... --output json`；需要落盘时单独执行 `hbi ... > file`，失败检查用 `if ! hbi ... > file; then cat file.err >&2; exit 1; fi` 或后续独立调用读取。
 - 必须组合命令时：用 `set -o pipefail;` 前缀，并用 `&&` 而不是 `;` 串联有依赖的命令；前一条失败后不要继续解析它的输出文件。
 - 看到输出里有顶层 `"error"` 就按失败处理，即使外层退出码是 0；`jq` 读出 `null` 不等于“没有数据”，可能是上一条命令已经失败。
 - 字段或函数报错时，先看 `hbi chatbi context --app <app> --dataset <dataset>`（subject 用 `hbi chatbi context --subject <subject>`）或数据集入口的 `hbi data-model query ... --capability`；只读任务不要用 `hbi data-model show`，delegated 只读策略会返回 `POLICY_DENIED`。去重计数用 `distinct_count({field})`，不要猜 `countd`、`COUNTD`、`COUNT_DISTINCT` 这类函数名；空值判断用 `isnull({field})` / `isnotnull({field})`。

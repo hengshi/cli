@@ -387,6 +387,10 @@ hbi chatbi query --subject <measure_subject_id> \
       --summary --input - --output json
 ```
 
+主题域 `--by` / `--where` 的 `{...}` 必须使用 context 返回的 `fieldName`（常见为哈希/数字 ID），
+不能把中文 `label` 当字段名；`label` 只写进 `--by-label` / `--measure-label`。`element chart query`
+已返回 `axes[]` 时优先复用其中的 `op` / `fieldName`，不要为同一绑定反复读取 context。
+
 `--expr`（以及位置参数 HQL）里的每一个指标要么是聚合表达式，例如 `sum({零售额})`、
 `distinct_count({vip_id})`、`sum({零售额})/sum({零售牌价额})`，要么是对 root dataset 指标的直接引用：
 context `metrics` 里的 `fieldName` 写成 `{c0}`。后者由 compose 按数据集核对，只有数据集确实定义了
