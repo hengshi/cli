@@ -457,18 +457,18 @@ context 中已知字段的 `COUNT({field})`（例如 `COUNT({订单号})`），�
 
 ### 先决定哪些字段进入 chart
 
-先按用户要求决定哪类字段应该出现在 chart，而不是把 query 的所有 `--by` 或 helper 列都输出：
+先按问题决定最终 query 的分组粒度。每个 `--by` 都必须进入 chart，保存后图表会按这些轴重新取数：
 
 | 问题类型 | 时间在最终 chart 中的地位 |
 | --- | --- |
 | 固定期间 KPI、固定期间 Top N/实体比较 | 仅为 filter；除非用户明确要求展示时间 |
 | 每月/按日/趋势/时间序列 | 是请求的分组，必须输出 |
-| 同比、环比、上期比较 | query 中必须有当前时间 bucket；chart 是否展示按问题主语和 `period-comparison.md` 决定，不做全局默认 |
+| 同比、环比、上期比较 | query 和 chart 都必须保留当前时间 bucket，包括单一实体 Top 1 |
 | 市场份额/占比按时间展示 | 是请求的分组，必须输出 |
 
 “过去 N 天/月/年”“近 N 期”“2023 年”“截至某日”只定义报告窗口，默认属于固定期间 filter。只有用户明确要求“每月 / 按月 / 每天 / 趋势 / 逐期 / 随时间变化”或比较轴时，才将时间作为 `--by` 和 compose output。
 
-`compose --select` 与 `--order` 是重复 flag 的明确白名单：只选择用户请求的业务列；query 的 helper、基期或仅用于 filter 的时间字段不能因存在于 evidence 自动输出。`data-model query --sort uid:desc` 负责行排序；compose `--order` 只接受裸 uid。
+`compose --select` 与 `--order` 是重复 flag 的明确白名单：保留全部分组和所需指标。只用于筛选的日期放进 `--where`。要减少分组，按目标粒度重新查询，不能在 compose 删轴。`data-model query --sort uid:desc` 负责行排序；compose `--order` 只接受裸 uid。
 当最终 chart 展示时间 bucket（趋势、按月/按日/按期或按时间展开的 share）时，
 必须显式加入 `<time_uid>:asc` 排序；多系列结果再用实体 uid 作为稳定的次级排序。
 不要依赖后端未声明的默认行顺序。固定期间只作 filter 的日期不需要加入 `--by`
@@ -476,8 +476,8 @@ context 中已知字段的 `COUNT({field})`（例如 `COUNT({订单号})`），�
 
 最终 compose 必须同时提供 typed intent：
 
-- `requiredOutputs`：用户最终需要看到的 output uid，顺序就是 chart 列顺序；
-- `helperOutputs`：query 为计算、排序、过滤或校验保留但不应展示的 uid；
+- `requiredOutputs`：全部分组和用户需要的指标 uid，顺序就是 chart 列顺序；
+- `helperOutputs`：仅用于计算或校验的辅助指标 uid，不能包含分组；
 - 只用已在最终 evidence 中出现的 uid，不写自然语言问题。
 
 先写 typed intent，再把同一顺序复制成 `--select` / `--order`。不要先按 query schema 顺序写 projection 后再让 intent 追随 projection；intent 是展示契约，projection 是它的执行形式。
@@ -485,7 +485,19 @@ context 中已知字段的 `COUNT({field})`（例如 `COUNT({订单号})`），�
 若 compose diagnostics 返回 `status!="READY"` 或 `ready=false`，不要回答用户。按 `nextActions` 修正：
 
 - `REQUIRED_OUTPUT_UNAVAILABLE`：重跑当前 dataset/subject identity 对应的最终 query，让 evidence 产出缺失 uid；
+- `MISSING_GROUP_OUTPUT`：将缺失分组从 `helperOutputs` 移至 `requiredOutputs`，按 `suggestedProjection` 同步列顺序和投影。
 - `MISSING_REQUIRED_OUTPUT` / `HELPER_OUTPUT_SELECTED` / `ORDER_MISMATCH`：按 `suggestedProjection.select/order` 调整 `--select` 与 `--order`，再按「查询与 compose」传递 evidence。带 `--param` 的查询直接复用已通过检查的 evidence 文件。
+
+### 正文合计必须与明细对账
+
+正文数值、正文表格、合计和比例与结果表的一致性见
+[scope-and-context.md](references/scope-and-context.md#同源一致与候选值隔离)。正文表格里的合计 /
+总计按该规则只对可加指标（规模、份额、金额、数量等）从同一份 evidence 的明细加总；增幅、
+占比、比例、均值等不可加指标不能累加，整体增幅必须用同一数据模型、同一筛选范围的总变化量
+除以基期总量（缺基期总量先补查同源数据）。不得脱离明细凭空写数或估算；按明细加总时使用
+evidence 的原始精度，不要先四舍五入再相加。合计与明细对不上时，先重跑同一 scope 的 query 或
+核对明细范围；仍对不上就保留已证实的明细和答卡，并说明合计未核实，不能把两个不一致的数都写进
+正文。合计行要标明它覆盖的分类范围和期间。
 
 ### 正文合计必须与明细对账
 

@@ -84,7 +84,7 @@ hbi data-model query --app <app_id> --dataset <dataset_id> \
 
 先用 compose 列白名单表达展示契约：
 
-- `--select` 只保留用户明确请求的维度和指标；
+- `--select` 保留最终 query 的每个 `--by` 分组和用户需要的指标；
 - `--order` 覆盖每个 selected uid，顺序按问题展示主语，不复制 query 的 `--by` 顺序；
 - 排名或计算 helper 只有在用户要求展示时才进入 compose。
 

@@ -44,11 +44,11 @@ hbi data-model query --app <app> --dataset <dataset> \
 - 不要在终态加入单独的 `previous(...)` 基期 output，除非用户明确要求基期值；
 - compose 的 `--select` / `--order` 只保留用户请求的维度、本期时间和所需的 comparison output；本期指标只有在用户明确要求，或 bare “<指标>及其同比/环比”需要同时展示本期指标时才保留。
 
-本期时间 bucket 必须保留在 query 的 `--by` 中。chart 是否展示当前时间 bucket 取决于问题主语：固定期间内“哪个实体最高/最低/增长最快”只需要实体和 comparison metric；“哪些/有哪些/哪几个/前 N/列表”或明确要展示期间时，输出当前时间 bucket。若同一句同时出现“增长率最快/最高/最低”和“哪些/有哪些/哪几个”，不要把它改写成单数“哪个”；即使 `--limit 1`，最终 compose 仍选择实体、本期时间 bucket、comparison metric。
+所有 `--by` 分组都必须进入 `requiredOutputs`、`--select` 和 `--order`，包括本期时间 bucket。单一最高或最低实体比较（如“哪个商品增长最快”）即使只返回一行，也要保留期间。只调整展示顺序时使用 `--order`。
 
 未指定返回条数的单数“哪个实体最高/最低/增长最快/同比最大”的唯一性同样必须探测。按 [Top 1 指南](top-n-and-projection.md#单数-top-1-的唯一性必须探测)，用相同的过滤、分组、指标和排序跑 `--limit 2`。确认唯一后用 `--limit 1` 产出最终 evidence。若发现并列，按该指南枚举同值实体、核对返回范围，并按排序方向标注。仅要求展示同比或环比的前 N 名时，执行一条带 `--limit N` 的最终 query。
 
-当问题同时要求本期指标和环比/同比/上期比较值时，本期 time bucket 是解释 comparison 的必要列，即使问题看起来是固定期间 Top 1。投影顺序为实体维度 → 当前 time bucket → 本期指标 → comparison metric。若问题是英文 `from <previous period> to <current period>` / `in <current period>` 或强调期间本身，并且只展示 comparison metric，则投影顺序为当前 time bucket → 实体维度 → comparison metric。
+同时展示本期指标时，按实体维度 → 本期时间 bucket → 本期指标 → comparison metric 排列。只展示比较指标时，按本期时间 bucket → 实体维度 → comparison metric 排列。
 
 例如“2023 年相对 2022 年增长率最高的商品”终态筛选应是 `"{日期} >= '2023-01-01' AND {日期} < '2024-01-01'"`，而不是同时查询 2022 与 2023。`previous_growth_rate(..., 'year', 1, {日期})` 仍会得到 2023 相对 2022 的结果。
 
@@ -69,7 +69,7 @@ year({日期}) = year('2024-01-01')
 
 若用户未指定时间字段，先遵从 dataset/field description；只剩一两个合理候选时，分别跑有界 query 并在证据足够时停止 fan-out。
 
-若最终 query 需要 helper 输出验证，compose 使用 `--select` 仅保留用户要求的列。对“增长率最快的商品”这类 comparison-only 问题，第一条 query 就应保留 `year({日期})` 的当前时间 bucket。以下展示确认唯一后如何显式投影。
+若最终 query 需要 helper 输出验证，compose 使用 `--select` 仅移除辅助指标。对“增长率最快的商品”这类 comparison-only 问题，第一条 query 就应保留 `year({日期})` 的当前时间 bucket。以下展示确认唯一后如何显式投影。
 
 ```bash
 set -o pipefail
@@ -81,10 +81,10 @@ hbi data-model query --app <app> --dataset <dataset> \
   --where "{类目} = '目标类目' AND {日期} >= '2023-01-01' AND {日期} < '2024-01-01'" \
   --sort growth_rate:desc --sort item:asc --limit 1 --evidence --output json \
   | hbi chatbi compose --app <app> --dataset <dataset> \
-      --select item --select year --select growth_rate \
-      --order item --order year --order growth_rate \
+      --select year --select item --select growth_rate \
+      --order year --order item --order growth_rate \
       --format 'growth_rate={"percent":"%","decimal":2}' \
-      --diagnostics --intent-value '{"requiredOutputs":["item","year","growth_rate"],"helperOutputs":["sales"]}' \
+      --diagnostics --intent-value '{"requiredOutputs":["year","item","growth_rate"],"helperOutputs":["sales"]}' \
       --input - --output json
 ```
 
@@ -97,12 +97,9 @@ query 的 `--sort growth_rate:desc` 决定排序。compose 的 `--order` 只传�
 period comparison 的输出列必须显式白名单，不要依赖 compose 默认全列：
 
 - bare “<指标>及其同比/环比”：请求实体维度 → 当前时间 bucket → 本期指标 → `previous` 结果；
-- “增长多少/增加多少/减少多少/变化多少”：请求实体维度 → 可选当前时间 bucket → `previous_growth` 结果；
-- “增长率/增幅/百分比/比例”：请求实体维度 → 可选当前时间 bucket → `previous_growth_rate` 结果；
-- 单一最高/最低实体比较（“哪个品牌同比最大”“哪个商品增长最快”）：实体 → comparison metric；若用户明确要求显示期间，或被选出的实体本身是月份/日期，才加当前时间 bucket；
-- 多实体排行或列表（“哪些商品”“有哪些”“哪几个”“前 N 个区域”）：即使最终只有一行，也按实体 → 当前时间 bucket → comparison metric 输出；这条覆盖“增长率最快的商品有哪些”这类 wording，不能因“最快”而退回单数 Top 1 projection；
+- “增长多少/增加多少/减少多少/变化多少”：当前时间 bucket → 请求实体维度 → `previous_growth` 结果；
+- “增长率/增幅/百分比/比例”：当前时间 bucket → 请求实体维度 → `previous_growth_rate` 结果；
 - 无实体维度的整体 comparison（例如 `percentage growth in total sales volume from Q1 2022 to Q1 2023`）：当前时间 bucket → comparison metric；
-- 英文 `from <previous period> to <current period>` / `in <current period>` 且还有实体维度时，可将当前时间 bucket 放在实体维度前，例如：month/quarter → region/province → comparison metric。
 
 排名用的本期指标是 query helper；除非用户要求展示该本期值，必须从 compose 排除。基期值同理，只有 bare “及其同比/环比”或明确问“上期值/去年同期值”时才输出。即使用户只问“哪个/什么”，comparison metric 本身仍是请求输出，不要只返回实体名。
 
@@ -124,7 +121,7 @@ hbi data-model query --app <app> --dataset <dataset> \
       --order month --order yoy --order mom \
       --format 'yoy={"percent":"%","decimal":2}' \
       --format 'mom={"percent":"%","decimal":2}' \
-      --diagnostics --input - --output json
+      --diagnostics --intent-value '{"requiredOutputs":["month","yoy","mom"]}' --input - --output json
 ```
 
 规则：
@@ -136,8 +133,6 @@ hbi data-model query --app <app> --dataset <dataset> \
 
 ## 输出列补充规则
 
-- `previous` / `previous_growth` / `previous_growth_rate` 必须在 query 中保留本期时间 bucket 作为 comparison axis；
-- period comparison 若展示本期指标与 comparison 输出，当前 time bucket 也应展示，顺序通常为实体 → 当前 time bucket → 本期指标 → comparison；若只展示 comparison 输出且用户按英文 `from/to/in <period>` 或“按月/季度”等期间提问，当前 time bucket 放在实体前；
 - 用户只问增长率、增量或上期值时，本期聚合值只是 query helper，必须从 compose 排除。
 - `previous_growth_rate` 采用派生比率的百分比口径，上面的示例使用默认的两位小数。
   `previous` / `previous_growth` 是数值或差值，默认用普通数字格式。正文按同一 evidence 换算，
