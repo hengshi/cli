@@ -5,7 +5,11 @@
 ChatBI runtime 会在 `hbi chatbi compose` 成功收到 API 响应后，将组成结果合并写入 runtime
 管理的 `/home/agent/workspace/.chatbi-compose-receipt.json`，再输出 stdout。同一个 agent job 中的
 多次 compose 会按图表累积到同一份 receipt：`views`、`charts`、`chartsData`、`dataInfo` 逐图追加，
-相同图表请求（标题、轴、filter、排序一致）会原位替换而不重复，最多保留最近 8 张图。每次 compose
+相同图表请求会原位替换，最多保留最近 8 张图。
+数据集问数使用 `run`、`run-batch`，或以 `--app` / `--dataset` 调用 `compose` 时，若展开公式
+与当前数据集的一个已保存指标定义唯一匹配，且标题、输出列、显式标签、过滤、排序、条数和其他图表
+设置一致，则指标引用与该公式视为同一请求，保留最新结果。仅标题相同的不同指标或时间范围仍分别
+保留。每次 compose
 的 stdout 都是合并后的组成结果（加 `--summary` 时是紧凑摘要：`answerability` 与
 `luiChart.views` / `charts` / `chartsData`），因此最后一次 compose 的输出已包含本轮全部图表；不要自己拼接
 stdout 或 receipt。runtime 会在本轮 workspace archive 前读取并删除该 receipt，因此它不会进入下一轮
